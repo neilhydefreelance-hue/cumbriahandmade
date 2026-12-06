@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="90 10 300 300" role="img" aria-label="Cumbria Handmade">
+  <defs>
+    <path id="t" d="M142.3 195.6 A104 104 0 1 1 337.7 195.6"/>
+    <path id="b" d="M120 160 A120 120 0 0 0 360 160"/>
+    <clipPath id="c"><circle cx="240" cy="160" r="76"/></clipPath>
+  </defs>
+  <circle cx="240" cy="160" r="146" fill="#1f3a5f"/>
+  <circle cx="240" cy="160" r="138" fill="none" stroke="#f7f5f2" stroke-width="1.5"/>
+  <circle cx="240" cy="160" r="84" fill="#f7f5f2"/>
+  <g clip-path="url(#c)"><rect x="160" y="80" width="160" height="160" fill="#e9e4ee"/><circle cx="286" cy="118" r="11" fill="#f7f5f2"/><path d="M150 196 L196 128 L208 142 L222 158 L252 110 L268 132 L300 172 L330 150 L340 240 L150 240 Z" fill="#7b5a8e"/><path d="M252 110 L262 124 L254 121 L248 128 L243 124 Z M196 128 L204 138 L197 136 L192 140 L189 138 Z" fill="#f7f5f2"/><path d="M150 206 L204 160 L236 188 L270 156 L340 206 L340 240 L150 240 Z" fill="#4d3a66"/><path d="M150 212 H340 V240 H150 Z" fill="#1f3a5f"/><path d="M178 222 h26 M224 229 h34 M282 221 h28 M206 236 h20" stroke="#f7f5f2" stroke-width="2" stroke-linecap="round" opacity=".85"/></g>
+  <circle cx="240" cy="160" r="76" fill="none" stroke="#1f3a5f" stroke-width="1.5"/>
+  <text font-family="Georgia,'Times New Roman',serif" font-size="22" font-weight="700" letter-spacing="3.5" fill="#f7f5f2"><textPath href="#t" startOffset="50%" text-anchor="middle">CUMBRIA HANDMADE</textPath></text>
+  <text font-family="Georgia,'Times New Roman',serif" font-size="13" letter-spacing="3.5" fill="#d9cfe3"><textPath href="#b" startOffset="50%" text-anchor="middle">MADE IN THE LAKES</textPath></text>
+  <circle cx="137" cy="212" r="3" fill="#d9cfe3"/><circle cx="343" cy="212" r="3" fill="#d9cfe3"/>
+</svg>

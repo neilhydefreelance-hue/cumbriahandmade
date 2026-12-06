@@ -1,0 +1,8 @@
+# Copy to .dev.vars for local development.
+# DEMO_PAYMENTS=true simulates payments, subscriptions and payouts without Stripe.
+DEMO_PAYMENTS=true
+# The account registered with this email becomes the site admin.
+ADMIN_EMAIL=admin@cumbriahandmade.test
+# Stripe test keys (leave unset while DEMO_PAYMENTS=true)
+# STRIPE_SECRET_KEY=
+# STRIPE_WEBHOOK_SECRET=

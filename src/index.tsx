@@ -1,0 +1,55 @@
+import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { csrf } from "hono/csrf";
+import { secureHeaders } from "hono/secure-headers";
+import type { Env, Vars } from "./lib/util";
+import { loadContext } from "./lib/auth";
+import { page } from "./views/layout";
+import webhooks from "./routes/webhooks";
+import publicRoutes from "./routes/public";
+import auth from "./routes/auth";
+import cart from "./routes/cart";
+import account from "./routes/account";
+import seller from "./routes/seller";
+import admin from "./routes/admin";
+
+const app = new Hono<{ Bindings: Env; Variables: Vars }>();
+
+app.use(
+  secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      imgSrc: ["'self'", "data:"],
+      styleSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      scriptSrcAttr: ["'unsafe-inline'"], // small inline onchange handlers on sort/quantity selects
+      formAction: ["'self'", "https://checkout.stripe.com", "https://connect.stripe.com", "https://billing.stripe.com"],
+      frameAncestors: ["'none'"],
+    },
+  })
+);
+
+// Webhooks are authenticated by signature, not cookies, so they sit before CSRF and session loading.
+app.route("/", webhooks);
+
+app.use(csrf());
+app.use(loadContext);
+
+app.route("/", publicRoutes);
+app.route("/", auth);
+app.route("/", cart);
+app.route("/", account);
+app.route("/", seller);
+app.route("/", admin);
+
+app.notFound((c) =>
+  page(c as any, "Page not found", <div class="narrow center"><h1>Page not found</h1><p>Sorry, we could not find that page.</p><a class="btn" href="/">Back to the home page</a></div>, { status: 404 })
+);
+
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return err.getResponse();
+  console.error(err);
+  return c.html("<h1>Something went wrong</h1><p>Please go back and try again.</p>", 500);
+});
+
+export default app;

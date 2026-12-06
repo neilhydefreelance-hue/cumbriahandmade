@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 140" role="img" aria-label="Cumbria Handmade">
+  <defs><clipPath id="c"><circle cx="240" cy="160" r="76"/></clipPath></defs>
+  <g transform="translate(-90 -38) scale(.675)">
+    <circle cx="240" cy="160" r="90" fill="#1f3a5f"/>
+    <circle cx="240" cy="160" r="80" fill="#f7f5f2"/>
+    <g clip-path="url(#c)"><rect x="160" y="80" width="160" height="160" fill="#e9e4ee"/><circle cx="286" cy="118" r="11" fill="#f7f5f2"/><path d="M150 196 L196 128 L208 142 L222 158 L252 110 L268 132 L300 172 L330 150 L340 240 L150 240 Z" fill="#7b5a8e"/><path d="M252 110 L262 124 L254 121 L248 128 L243 124 Z M196 128 L204 138 L197 136 L192 140 L189 138 Z" fill="#f7f5f2"/><path d="M150 206 L204 160 L236 188 L270 156 L340 206 L340 240 L150 240 Z" fill="#4d3a66"/><path d="M150 212 H340 V240 H150 Z" fill="#1f3a5f"/><path d="M178 222 h26 M224 229 h34 M282 221 h28 M206 236 h20" stroke="#f7f5f2" stroke-width="2" stroke-linecap="round" opacity=".85"/></g>
+  </g>
+  <text x="150" y="68" font-family="Georgia,'Times New Roman',serif" font-size="38" font-weight="700" letter-spacing="3" fill="#1f3a5f">CUMBRIA</text>
+  <text x="151" y="104" font-family="Georgia,'Times New Roman',serif" font-size="24" letter-spacing="9.5" fill="#7b5a8e">HANDMADE</text>
+</svg>

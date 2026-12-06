@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cumbriahandmade",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-12-06",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cumbriahandmade",
+      // Replace with the real id from `wrangler d1 create cumbriahandmade` before deploying.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "cumbriahandmade-images" }],
+  "vars": {
+    "SITE_NAME": "Cumbria Handmade",
+    "SHOP_FEE_PENCE": "500",
+    "TRIAL_DAYS": "90"
+  }
+}
