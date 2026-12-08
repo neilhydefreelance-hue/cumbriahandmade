@@ -135,6 +135,8 @@ textarea { resize: vertical; }
 .ticks li { margin-bottom: .5em; }
 .review { border-top: 1px solid var(--line); padding: 12px 0; }
 .review p { margin: 4px 0 0; }
+.reply { margin: 10px 0 4px 18px; padding: 10px 14px; background: #eef1f6; border-left: 3px solid var(--green); border-radius: 0 8px 8px 0; }
+.reply p { margin: 4px 0 0; white-space: pre-line; }
 
 /* Shops */
 .shop-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
@@ -182,6 +184,13 @@ a.grow { text-decoration: none; color: var(--ink); }
 .stats b { font-size: 1.5rem; font-family: Georgia, serif; }
 .stats span { color: var(--muted); font-size: .88rem; }
 
+.table-wrap { overflow-x: auto; }
+.table { border-collapse: collapse; width: 100%; background: var(--paper); border: 1px solid var(--line); font-size: .93rem; }
+.table th, .table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.table th { background: #eef1f6; }
+.table td:first-child { font-family: Consolas, monospace; white-space: nowrap; }
+.flash ul { margin: 8px 0 0; padding-left: 1.2em; }
+
 /* Messages */
 .thread { display: grid; gap: 10px; margin: 16px 0 22px; }
 .msg { background: var(--paper); border: 1px solid var(--line); border-radius: 14px 14px 14px 2px; padding: 10px 14px; max-width: 78%; justify-self: start; }
@@ -211,3 +220,54 @@ a.grow { text-decoration: none; color: var(--ink); }
   .side b { grid-column: 1 / -1; }
   .msg { max-width: 92%; }
 }
+
+/* ---------- Seller-designed shop pages ----------
+   .shop-theme carries the seller's colours as --s-* variables (set inline on the shop page). */
+.avatar.logo { object-fit: cover; background: #fff; padding: 0; }
+.owner-bar { background: #eef1f6; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; margin: 0 0 14px; font-size: .93rem; }
+.shop-theme { background: var(--s-bg); color: var(--s-text); border-radius: 16px; padding: 28px; --s-soft: color-mix(in srgb, var(--s-text) 68%, var(--s-bg)); --s-line: color-mix(in srgb, var(--s-text) 18%, var(--s-bg)); }
+.shop-theme h1, .shop-theme h2 { color: var(--s-text); }
+.shop-theme a { color: var(--s-accent); }
+.shop-theme .muted, .shop-theme small { color: var(--s-soft); }
+.shop-theme .btn { background: var(--s-accent); border-color: var(--s-accent); color: var(--s-on-accent); }
+.shop-theme .btn.ghost { background: transparent; color: var(--s-accent); }
+.shop-theme .btn.ghost:hover { background: var(--s-accent); color: var(--s-on-accent); }
+.shop-theme .avatar:not(.logo) { background: var(--s-accent); color: var(--s-on-accent); }
+.shop-theme .review, .shop-theme .line { border-color: var(--s-line); }
+.shop-theme .reply { background: color-mix(in srgb, var(--s-accent) 12%, var(--s-bg)); border-left-color: var(--s-accent); }
+.shop-theme .card { color: var(--ink); border-color: var(--s-line); }
+.shop-theme .card .card-shop, .shop-theme .card small { color: var(--muted); }
+.shop-theme .empty { color: var(--s-soft); }
+.maker { display: flex; gap: 24px; align-items: flex-start; margin: 26px 0 6px; padding: 22px; border: 1px solid var(--s-line); border-radius: var(--radius); background: color-mix(in srgb, var(--s-accent) 7%, var(--s-bg)); }
+.maker h2 { margin-top: 0; }
+.maker-photo { width: 170px; height: 170px; object-fit: cover; border-radius: 50%; flex: none; border: 4px solid var(--s-accent); }
+.maker-name { font-weight: 700; margin: 0 0 8px; color: var(--s-accent); }
+
+/* Style: classic (the default look) needs no overrides. */
+.shop-style-modern.shop-theme, .shop-style-modern .card, .shop-style-modern .maker { border-radius: 0; }
+.shop-style-modern h1, .shop-style-modern h2, .shop-style-modern .style-sample { font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif; font-weight: 800; letter-spacing: -.01em; }
+.shop-style-modern.shop-theme h1 { font-size: 2.3rem; text-transform: uppercase; letter-spacing: .02em; }
+.shop-style-modern .btn { border-radius: 0; }
+.shop-style-modern .avatar, .shop-style-modern .maker-photo { border-radius: 0; }
+.shop-style-rustic h1, .shop-style-rustic h2, .shop-style-rustic .style-sample { font-family: "Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive; font-weight: 700; }
+.shop-style-rustic.shop-theme { border: 2px dashed var(--s-line); }
+.shop-style-rustic .card, .shop-style-rustic .maker { border: 2px dashed color-mix(in srgb, var(--s-accent) 55%, var(--s-bg)); border-radius: 6px; }
+.shop-style-rustic .btn { border-radius: 6px; }
+.shop-style-playful h1, .shop-style-playful h2, .shop-style-playful .style-sample { font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; font-weight: 800; }
+.shop-style-playful.shop-theme { border-radius: 32px; }
+.shop-style-playful .card, .shop-style-playful .maker { border-radius: 24px; border-width: 2px; }
+.shop-style-playful .card:hover { transform: translateY(-3px) rotate(-.6deg); }
+.shop-style-playful .btn { box-shadow: 0 3px 0 color-mix(in srgb, var(--s-accent) 60%, #000); }
+
+/* Seller design form */
+.wide-form { max-width: 760px; }
+.style-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.style-option { border: 2px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 4px; cursor: pointer; position: relative; }
+.style-option:has(input:checked) { border-color: var(--green); background: #eef1f6; }
+.style-option input { position: absolute; top: 10px; right: 10px; }
+.style-sample { font-size: 2rem; line-height: 1; color: var(--green-dark); font-family: Georgia, serif; }
+input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; }
+.current-img { display: flex; gap: 16px; align-items: center; margin-bottom: 12px; }
+.logo-preview { width: 84px; height: 84px; object-fit: cover; border-radius: 50%; border: 1px solid var(--line); }
+.maker-preview { width: 110px; height: 110px; object-fit: cover; border-radius: 50%; border: 1px solid var(--line); }
+@media (max-width: 800px) { .maker { flex-direction: column; align-items: center; text-align: center; } .shop-theme { padding: 18px; } }

@@ -129,6 +129,10 @@ export const CARD_SELECT = `l.id, l.title, l.price_pence, l.sale_price_pence, l.
 export const Img = ({ k, alt, cls }: { k: string | null; alt: string; cls?: string }) =>
   k ? <img src={`/img/${k}`} alt={alt} class={cls} loading="lazy" /> : <div class={`noimg ${cls ?? ""}`} role="img" aria-label={alt}><span>No photo yet</span></div>;
 
+/** A shop's logo, or the first letter of its name when it has none. */
+export const ShopMark = ({ name, logo, big }: { name: string; logo?: string | null; big?: boolean }) =>
+  logo ? <img class={`avatar logo ${big ? "big" : ""}`} src={`/img/${logo}`} alt="" loading="lazy" /> : <span class={`avatar ${big ? "big" : ""}`}>{name.slice(0, 1).toUpperCase()}</span>;
+
 export const Price = ({ price, sale }: { price: number; sale: number | null }) =>
   sale && sale < price ? (
     <span class="price">
@@ -150,6 +154,23 @@ export const Stars = ({ rating, count }: { rating: number | null | undefined; co
     </span>
   );
 };
+
+export type ReviewRow = { rating: number; body: string; created_at: string; name: string; title?: string | null; reply?: string | null; replied_at?: string | null };
+
+/** A public review, with the maker's reply underneath when there is one. */
+export const Review = ({ r, shopName, date }: { r: ReviewRow; shopName: string; date: (iso: string | null) => string }) => (
+  <div class="review">
+    <Stars rating={r.rating} /> <b>{r.name.split(" ")[0]}</b>
+    {r.title && <> on {r.title}</>} <small>{date(r.created_at)}</small>
+    {r.body && <p>{r.body}</p>}
+    {r.reply && (
+      <div class="reply">
+        <b>Reply from {shopName}</b> <small>{date(r.replied_at ?? null)}</small>
+        <p>{r.reply}</p>
+      </div>
+    )}
+  </div>
+);
 
 export const Card = ({ l }: { l: CardListing }) => (
   <a class="card" href={`/item/${l.id}`}>

@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import type { Env, Vars, Shop } from "../lib/util";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../lib/util";
-import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Stars, page, type CardListing } from "../views/layout";
+import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
+import { shopTheme } from "../lib/design";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 const LIVE = `l.status = 'active' AND ${SHOP_LIVE_SQL}`;
@@ -10,7 +11,7 @@ app.get("/", async (c) => {
   const db = c.env.DB;
   const [latest, shops] = await Promise.all([
     db.prepare(`SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${LIVE} ORDER BY l.created_at DESC, l.id DESC LIMIT 12`).all<CardListing>(),
-    db.prepare(`SELECT s.name, s.slug, s.tagline, s.location FROM shops s WHERE ${SHOP_LIVE_SQL} ORDER BY s.created_at DESC LIMIT 4`).all<any>(),
+    db.prepare(`SELECT s.name, s.slug, s.tagline, s.location, s.logo_key FROM shops s WHERE ${SHOP_LIVE_SQL} ORDER BY s.created_at DESC LIMIT 4`).all<any>(),
   ]);
   return page(
     c,
@@ -46,7 +47,7 @@ app.get("/", async (c) => {
           <div class="shop-row">
             {shops.results.map((s) => (
               <a class="shop-tile" href={`/shop/${s.slug}`}>
-                <span class="avatar">{s.name.slice(0, 1).toUpperCase()}</span>
+                <ShopMark name={s.name} logo={s.logo_key} />
                 <b>{s.name}</b>
                 <span>{s.tagline}</span>
                 {s.location && <small>{s.location}</small>}
@@ -150,12 +151,11 @@ app.get("/item/:id", async (c) => {
 
   const [images, reviews, fav, more] = await Promise.all([
     c.env.DB.prepare("SELECT r2_key FROM listing_images WHERE listing_id = ? ORDER BY position, id").bind(id).all<{ r2_key: string }>(),
-    c.env.DB.prepare("SELECT r.rating, r.body, r.created_at, u.name FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.listing_id = ? ORDER BY r.id DESC LIMIT 20").bind(id).all<any>(),
+    c.env.DB.prepare("SELECT r.rating, r.body, r.created_at, r.reply, r.replied_at, u.name FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.listing_id = ? ORDER BY r.id DESC LIMIT 20").bind(id).all<any>(),
     user ? c.env.DB.prepare("SELECT 1 AS x FROM favourites WHERE user_id = ? AND listing_id = ?").bind(user.id, id).first() : null,
     c.env.DB.prepare(`SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${LIVE} AND l.shop_id = ? AND l.id != ? ORDER BY l.id DESC LIMIT 4`).bind(shop.id, id).all<CardListing>(),
   ]);
   const avg = reviews.results.length ? reviews.results.reduce((n, r) => n + r.rating, 0) / reviews.results.length : null;
-  const firstName = (n: string) => n.split(" ")[0];
 
   return page(
     c,
@@ -217,10 +217,7 @@ app.get("/item/:id", async (c) => {
         <h2>Reviews {reviews.results.length > 0 && <Stars rating={avg} count={reviews.results.length} />}</h2>
         {reviews.results.length === 0 && <p class="empty">No reviews yet.</p>}
         {reviews.results.map((r) => (
-          <div class="review">
-            <Stars rating={r.rating} /> <b>{firstName(r.name)}</b> <small>{fmtDate(r.created_at)}</small>
-            {r.body && <p>{r.body}</p>}
-          </div>
+          <Review r={r} shopName={shop.name} date={fmtDate} />
         ))}
       </section>
       {more.results.length > 0 && (
@@ -235,7 +232,7 @@ app.get("/item/:id", async (c) => {
 
 app.get("/shops", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT s.name, s.slug, s.tagline, s.location, (SELECT COUNT(*) FROM listings l WHERE l.shop_id = s.id AND l.status = 'active') AS n
+    `SELECT s.name, s.slug, s.tagline, s.location, s.logo_key, (SELECT COUNT(*) FROM listings l WHERE l.shop_id = s.id AND l.status = 'active') AS n
      FROM shops s WHERE ${SHOP_LIVE_SQL} ORDER BY s.name`
   ).all<any>();
   return page(
@@ -247,7 +244,7 @@ app.get("/shops", async (c) => {
       <div class="shop-row">
         {results.map((s) => (
           <a class="shop-tile" href={`/shop/${s.slug}`}>
-            <span class="avatar">{s.name.slice(0, 1).toUpperCase()}</span>
+            <ShopMark name={s.name} logo={s.logo_key} />
             <b>{s.name}</b>
             <span>{s.tagline}</span>
             <small>
@@ -269,17 +266,20 @@ app.get("/shop/:slug", async (c) => {
     c.env.DB.prepare(`SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE l.status = 'active' AND l.shop_id = ? ORDER BY l.id DESC LIMIT 60`).bind(shop.id).all<CardListing>(),
     c.env.DB.prepare("SELECT AVG(rating) AS avg, COUNT(*) AS n FROM reviews WHERE shop_id = ?").bind(shop.id).first<{ avg: number | null; n: number }>(),
     c.env.DB.prepare(
-      `SELECT r.rating, r.body, r.created_at, u.name, oi.title FROM reviews r JOIN users u ON u.id = r.user_id JOIN order_items oi ON oi.id = r.order_item_id
+      `SELECT r.rating, r.body, r.created_at, r.reply, r.replied_at, u.name, oi.title FROM reviews r JOIN users u ON u.id = r.user_id JOIN order_items oi ON oi.id = r.order_item_id
        WHERE r.shop_id = ? ORDER BY r.id DESC LIMIT 6`
     ).bind(shop.id).all<any>(),
   ]);
+  const theme = shopTheme(shop);
   return page(
     c,
     shop.name,
     <>
       {!shopIsLive(shop) && <div class="flash err">Preview only: this shop is not visible to buyers yet.</div>}
+      {isOwner && <p class="owner-bar">This is your shop page. <a href="/seller/design">Change its design</a></p>}
+      <div class={`shop-theme shop-style-${theme.style}`} style={theme.cssVars}>
       <div class="shop-head">
-        <span class="avatar big">{shop.name.slice(0, 1).toUpperCase()}</span>
+        <ShopMark name={shop.name} logo={shop.logo_key} big />
         <div>
           <h1>{shop.name}</h1>
           <p>{shop.tagline}</p>
@@ -290,19 +290,27 @@ app.get("/shop/:slug", async (c) => {
         {!isOwner && <a class="btn ghost" href={`/messages/new?shop=${shop.id}`}>Message the maker</a>}
       </div>
       {shop.description && <div class="prose">{shop.description.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
+      {shop.maker_bio && (
+        <section class="maker">
+          {shop.maker_photo_key && <img class="maker-photo" src={`/img/${shop.maker_photo_key}`} alt={shop.maker_name || shop.name} loading="lazy" />}
+          <div>
+            <h2>Meet the maker</h2>
+            {shop.maker_name && <p class="maker-name">{shop.maker_name}</p>}
+            <div class="prose">{shop.maker_bio.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>
+          </div>
+        </section>
+      )}
       <h2>Items</h2>
       <Grid items={items.results} empty="This shop has no items listed yet." />
       {reviews.results.length > 0 && (
         <section>
           <h2>Recent reviews</h2>
           {reviews.results.map((r) => (
-            <div class="review">
-              <Stars rating={r.rating} /> <b>{r.name.split(" ")[0]}</b> on {r.title} <small>{fmtDate(r.created_at)}</small>
-              {r.body && <p>{r.body}</p>}
-            </div>
+            <Review r={r} shopName={shop.name} date={fmtDate} />
           ))}
         </section>
       )}
+      </div>
     </>
   );
 });

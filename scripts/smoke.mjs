@@ -119,6 +119,20 @@ check("shop is live after membership and payouts", r.text.includes("Your shop is
 r = await seller.post("/seller/discounts", { code: "welcome10", percent_off: "10", min_spend: "", expires: "" });
 check("seller creates a discount code", r.text.includes("WELCOME10"));
 
+// Bulk upload from the spreadsheet template
+const tpl = await fetch(BASE + "/seller/listings/import/template.csv", { headers: { Cookie: [...seller.jar].map(([k, v]) => `${k}=${v}`).join("; ") } });
+const tplText = await tpl.text();
+check("template downloads as a CSV", tpl.status === 200 && tpl.headers.get("content-type").includes("text/csv") && tplText.includes("title,category,description,price,sale_price,postage,stock,status"));
+const csvUpload = (text, name = "items.csv") => { const fd = new FormData(); fd.append("file", new File([text], name, { type: "text/csv" })); return seller.post("/seller/listings/import", fd); };
+r = await csvUpload(tplText);
+check("template with only example rows uploads nothing", r.text.includes("no listings in the file yet"));
+r = await csvUpload(tplText + `Bad row ${stamp},Spaceships,desc,abc,,1,two,live\r\n`);
+check("bad rows are reported and nothing is created", r.text.includes("Nothing was uploaded") && r.text.includes("Row 4") && r.text.includes("not one of our categories") && r.text.includes("whole number") && !(await seller.get("/seller/listings")).text.includes(`Bad row ${stamp}`));
+r = await csvUpload(tplText + `"Bulk jug, large ${stamp}",ceramics,"Line one\nLine ""two""",£30,25.00,4.5,3,active\r\nBulk scarf ${stamp},Textiles & Wool,Soft scarf,45,,,2,\r\n`);
+check("valid rows are created (quotes, commas, £ sign, blank status)", r.path === "/seller/listings" && r.text.includes("2 listings uploaded (1 as draft)") && r.text.includes(`Bulk jug, large ${stamp}`) && r.text.includes(`Bulk scarf ${stamp}`));
+r = await guest.post("/seller/listings/import", new FormData());
+check("bulk upload needs a signed-in seller", r.path.startsWith("/login"));
+
 // Second listing, cheaper postage
 const fd2 = form();
 fd2.set("title", `Small glazed bowl ${stamp}`); fd2.set("price", "15.00"); fd2.set("sale_price", ""); fd2.set("postage", "2.50"); fd2.set("stock", "5");
@@ -190,6 +204,19 @@ check("review appears on the item", (r.text + r2.text).includes("Beautiful mug, 
 r = await seller.post(`/account/review/${itemId}`, { rating: "1", body: "fake" });
 check("only the buyer can review their item", r.status === 404);
 
+// Seller reads reviews in one place and replies
+r = await seller.get("/seller/reviews");
+const reviewId = r.text.match(/\/seller\/reviews\/(\d+)\/reply/)?.[1];
+check("seller sees the review in their reviews page", r.text.includes("Beautiful mug, well packed.") && r.text.includes("Reviews (1)") && !!reviewId);
+r = await seller.post(`/seller/reviews/${reviewId}/reply`, { reply: "Thank you Ben, enjoy your brew!" });
+check("seller posts a reply", r.text.includes("Your reply has been posted") && !r.text.includes("Reviews (1)"));
+r = await seller.get("/seller/reviews?show=unanswered");
+check("answered review leaves the waiting list", !r.text.includes("Beautiful mug, well packed."));
+const pub = (await guest.get(`/item/${listingId}`)).text + (await guest.get(`/item/${listing2}`)).text;
+check("reply shows publicly under the review", pub.includes("Thank you Ben, enjoy your brew!") && pub.includes("Reply from"));
+r = await buyer.post(`/seller/reviews/${reviewId}/reply`, { reply: "hijack" });
+check("only the shop can reply to its reviews", !(await guest.get(`/item/${listingId}`)).text.includes("hijack") && !r.text.includes("has been posted"));
+
 // Admin suspension hides the shop
 await admin.post(`/admin/shops/${shopId}`, { status: "suspended", note: "" });
 r = await guest.get(`/item/${listingId}`);
@@ -197,6 +224,85 @@ check("suspending a shop hides its items", r.status === 404);
 await admin.post(`/admin/shops/${shopId}`, { status: "approved", note: "" });
 r = await guest.get(`/item/${listingId}`);
 check("reinstating a shop restores its items", r.status === 200);
+
+// Shop design: logo, style, colours and "meet the maker"
+const shopSlug = (await guest.get("/shops")).text.match(new RegExp('href="/shop/([^"]*' + stamp + '[^"]*)"'))?.[1];
+const designForm = (over = {}) => {
+  const fd = new FormData();
+  const v = { style: "rustic", accent: "#b5532f", bg: "#fff8ee", text: "#3a2a1c", maker_name: "Maggie Fell", maker_bio: "I throw every pot by hand in my garden studio.", ...over };
+  for (const [k, val] of Object.entries(v)) fd.set(k, val);
+  return fd;
+};
+r = await seller.get("/seller/design");
+check("seller can open the shop design page", r.status === 200 && r.text.includes("Meet the maker") && r.text.includes('name="accent"'));
+r = await seller.post("/seller/design", designForm({ text: "#fff8ef" }));
+check("unreadable text colour is rejected", r.text.includes("too close to your background"));
+r = await seller.post("/seller/design", designForm({ accent: "red; background:url(x)" }));
+check("invalid colour value is rejected", r.text.includes("colour picker"));
+const withImages = designForm();
+withImages.append("logo", new File([PNG], "logo.png", { type: "image/png" }));
+withImages.append("maker_photo", new File([PNG], "me.png", { type: "image/png" }));
+r = await seller.post("/seller/design", withImages);
+check("shop design saves with logo and photo", r.text.includes("Shop design saved") && r.text.includes("Remove logo") && r.text.includes("Remove photo"));
+r = await guest.get("/shop/" + shopSlug);
+const logoKey = r.text.match(new RegExp('class="avatar logo big" src="/img/([^"]+)"'))?.[1];
+check("shop page shows the chosen style and colours", r.text.includes("shop-style-rustic") && r.text.includes("--s-accent:#b5532f") && r.text.includes("--s-bg:#fff8ee") && r.text.includes("--s-text:#3a2a1c"));
+check("shop page shows meet the maker with photo", r.text.includes("Meet the maker") && r.text.includes("Maggie Fell") && r.text.includes("garden studio") && r.text.includes('class="maker-photo"'));
+check("shop logo is shown and served", !!logoKey && (await fetch(BASE + "/img/" + logoKey)).status === 200);
+check("style attribute is allowed by the security policy", ((await fetch(BASE + "/shop/" + shopSlug)).headers.get("content-security-policy") ?? "").includes("style-src-attr"));
+r = await buyer.post("/seller/design", designForm({ maker_name: "Hacked" }));
+check("only the shop owner can change the design", !(await guest.get("/shop/" + shopSlug)).text.includes("Hacked"));
+r = await seller.post("/seller/design", designForm({ reset_colours: "1", remove_logo: "1", style: "modern" }));
+r = await guest.get("/shop/" + shopSlug);
+check("colours reset and logo removal work", r.text.includes("shop-style-modern") && r.text.includes("--s-accent:#7b5a8e") && !r.text.includes("avatar logo") && (await fetch(BASE + "/img/" + logoKey)).status === 404);
+
+// Forgotten password: the local dev server writes "sent" emails to .wrangler/tmp/email
+const { readdirSync, statSync, readFileSync } = await import("node:fs");
+const { join } = await import("node:path");
+const newestEmail = () => {
+  const found = [];
+  const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); statSync(p).isDirectory() ? walk(p) : p.endsWith(".txt") && found.push(p); } };
+  try { walk(".wrangler/tmp/email"); } catch {}
+  return found.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+};
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+r = await guest.get("/login");
+check("sign-in page links to forgotten password", r.text.includes('href="/forgot-password"'));
+const before = newestEmail();
+r = await guest.post("/forgot-password", { email: `nobody-${stamp}@example.test` });
+const unknownMsg = r.text.includes("If there is an account for");
+await sleep(1500);
+check("unknown email gets the same message and no email", unknownMsg && newestEmail() === before);
+r = await guest.post("/forgot-password", { email: buyerEmail });
+await sleep(1500);
+const mail = newestEmail();
+const mailText = mail && mail !== before ? readFileSync(mail, "utf8") : "";
+const resetPath = mailText.match(new RegExp("/reset-password[?]token=[a-f0-9]{64}"))?.[0];
+check("reset email is sent with a link", r.text.includes("If there is an account for") && !!resetPath && mailText.includes("Hello Ben"));
+r = await guest.get("/reset-password?token=" + "0".repeat(64));
+check("made-up reset link is rejected", r.status === 400 && r.text.includes("expired or has already been used"));
+r = await guest.get(resetPath);
+check("reset link opens the new password form", r.status === 200 && r.text.includes("New password again"));
+const resetToken = resetPath.split("=")[1];
+const NEW_PASSWORD = "new-local-demo-password";
+r = await guest.post("/reset-password", { token: resetToken, password: NEW_PASSWORD, confirm: "something-else-123" });
+check("mismatched passwords are rejected", r.text.includes("do not match"));
+r = await guest.post("/reset-password", { token: resetToken, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+check("password is changed", r.path === "/login" && r.text.includes("Your password has been changed"));
+r = await buyer.get("/account");
+check("other devices are signed out after a reset", r.path.startsWith("/login"));
+r = await guest.post("/reset-password", { token: resetToken, password: "another-password-123", confirm: "another-password-123" });
+check("reset link cannot be used twice", r.status === 400 && r.text.includes("expired or has already been used"));
+r = await guest.post("/login", { email: buyerEmail, password: PASSWORD });
+check("old password no longer works", r.status === 400);
+r = await buyer.post("/login", { email: buyerEmail, password: NEW_PASSWORD, next: "/account" });
+check("new password signs in", r.path === "/account" && r.text.includes("Your orders"));
+for (let i = 0; i < 4; i++) await guest.post("/forgot-password", { email: buyerEmail });
+await sleep(1500);
+const resetCount = readdirSync(join(mail, "..")).length;
+await guest.post("/forgot-password", { email: buyerEmail });
+await sleep(1500);
+check("repeated requests are limited to 3 an hour", readdirSync(join(mail, "..")).length === resetCount);
 
 r = await guest.post("/webhooks/stripe");
 check("webhook is closed when Stripe is not configured", r.status === 503);

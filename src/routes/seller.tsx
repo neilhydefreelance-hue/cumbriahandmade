@@ -5,7 +5,8 @@ import { demoMode, fmtDate, gbp, int, orderNo, setFlash, shopIsLive, slugify, st
 import { requireShop, requireUser } from "../lib/auth";
 import { unreadCount } from "../lib/orders";
 import { stripe } from "../lib/stripe";
-import { Field, Img, StatusTag, page } from "../views/layout";
+import { decodeCsv, parseCsv, toCsv } from "../lib/csv";
+import { Field, Img, Stars, StatusTag, page } from "../views/layout";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -91,15 +92,20 @@ app.get("/sell/status", requireUser, (c) => {
 app.use("/seller/*", requireShop);
 app.use("/seller", requireShop);
 
-async function shell(c: Ctx, title: string, active: string, body: Child) {
+const shell = (c: Ctx, title: string, active: string, body: Child) => sellerShell(c, title, active, body);
+
+export async function sellerShell(c: Ctx, title: string, active: string, body: Child) {
   const shop = c.get("shop")!;
   const unread = await unreadCount(c);
+  const waiting = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM reviews WHERE shop_id = ? AND reply IS NULL").bind(shop.id).first<{ n: number }>();
   const links = [
     ["/seller", "Dashboard"],
     ["/seller/listings", "Listings"],
     ["/seller/orders", "Orders"],
+    ["/seller/reviews", waiting?.n ? `Reviews (${waiting.n})` : "Reviews"],
     ["/seller/discounts", "Discount codes"],
     ["/messages", unread ? `Messages (${unread})` : "Messages"],
+    ["/seller/design", "Shop design"],
     ["/seller/settings", "Shop settings"],
   ];
   return page(
@@ -178,6 +184,7 @@ app.get("/seller", async (c) => {
       <div class="actions">
         <a class="btn" href="/seller/listings/new">Add a listing</a>
         <a class="btn ghost" href="/seller/orders">View orders</a>
+        <a class="btn ghost" href="/seller/reviews">Read reviews</a>
       </div>
     </>
   );
@@ -329,7 +336,7 @@ app.get("/seller/listings", async (c) => {
     "Listings",
     "/seller/listings",
     <>
-      <div class="page-head"><h1>Listings</h1><a class="btn" href="/seller/listings/new">Add a listing</a></div>
+      <div class="page-head"><h1>Listings</h1><div class="inline"><a class="btn ghost" href="/seller/listings/import">Upload several at once</a><a class="btn" href="/seller/listings/new">Add a listing</a></div></div>
       {results.length === 0 && <p class="empty">You have no listings yet.</p>}
       {results.map((l) => (
         <a class="row-link" href={`/seller/listings/${l.id}`}>
@@ -347,7 +354,7 @@ app.get("/seller/listings", async (c) => {
 const MAX_IMAGES = 6;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
-function sniffImage(b: Uint8Array): { ext: string; type: string } | null {
+export function sniffImage(b: Uint8Array): { ext: string; type: string } | null {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: "jpg", type: "image/jpeg" };
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { ext: "png", type: "image/png" };
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { ext: "webp", type: "image/webp" };
@@ -485,6 +492,145 @@ async function saveListing(c: Ctx, id: number | null) {
   return c.redirect(`/seller/listings/${listingId}`);
 }
 
+// ---------- Bulk upload from a spreadsheet ----------
+
+const IMPORT_COLUMNS = ["title", "category", "description", "price", "sale_price", "postage", "stock", "status"] as const;
+const IMPORT_MAX_ROWS = 200;
+const EXAMPLE_PREFIX = "EXAMPLE:";
+
+type ImportRow = { line: number; title: string; category_id: number; description: string; price_pence: number; sale_price_pence: number | null; postage_pence: number; stock: number; status: "draft" | "active" };
+
+app.get("/seller/listings/import/template.csv", async (c) => {
+  const csv = toCsv([
+    [...IMPORT_COLUMNS],
+    [`${EXAMPLE_PREFIX} Speckled stoneware mug`, "Ceramics & Pottery", "A hand-thrown mug with a speckled oatmeal glaze. Holds 300ml. Dishwasher safe.", "24.00", "", "3.95", 5, "draft"],
+    [`${EXAMPLE_PREFIX} Herdwick wool scarf`, "Textiles & Wool", "Hand-woven from undyed Herdwick wool. 180cm x 25cm.", "45.00", "38.00", "0", 2, "active"],
+  ]);
+  return c.body(csv, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="cumbria-handmade-listings-template.csv"' });
+});
+
+async function ImportPage(c: Ctx, result?: { errors: string[]; fileName?: string }) {
+  const { results: cats } = await c.env.DB.prepare("SELECT name FROM categories ORDER BY position").all<{ name: string }>();
+  return (
+    <>
+      <p><a href="/seller/listings">← All listings</a></p>
+      <h1>Upload several listings at once</h1>
+      <ol class="ticks">
+        <li><a href="/seller/listings/import/template.csv">Download the template</a> and open it in Excel, Numbers or Google Sheets.</li>
+        <li>Fill in one row per item. Leave the heading row as it is. Rows starting “{EXAMPLE_PREFIX}” are ignored, so you can leave or delete them.</li>
+        <li>Save it as a CSV file and upload it below.</li>
+        <li>Add photos to each new listing afterwards from your Listings page.</li>
+      </ol>
+      {result && result.errors.length > 0 && (
+        <div class="flash err">
+          <b>Nothing was uploaded.</b> Please fix {result.errors.length === 1 ? "this problem" : `these ${result.errors.length} problems`}{result.fileName ? ` in ${result.fileName}` : ""} and upload the file again:
+          <ul>{result.errors.slice(0, 30).map((e) => <li>{e}</li>)}</ul>
+          {result.errors.length > 30 && <p>…and {result.errors.length - 30} more.</p>}
+        </div>
+      )}
+      <form method="post" action="/seller/listings/import" enctype="multipart/form-data" class="form panel">
+        <label class="field">
+          <span>Your completed CSV file</span>
+          <input type="file" name="file" accept=".csv,text/csv" required />
+          <small>Up to {IMPORT_MAX_ROWS} listings per file.</small>
+        </label>
+        <button class="btn">Upload listings</button>
+      </form>
+      <h2>What goes in each column</h2>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Column</th><th>What to enter</th><th>Example</th></tr></thead>
+          <tbody>
+            <tr><td>title</td><td>Name of the item, up to 120 characters</td><td>Speckled stoneware mug</td></tr>
+            <tr><td>category</td><td>One of: {cats.map((x) => x.name).join(", ")}</td><td>{cats[0]?.name}</td></tr>
+            <tr><td>description</td><td>Materials, size, how it is made, care instructions</td><td>A hand-thrown mug…</td></tr>
+            <tr><td>price</td><td>Price in pounds</td><td>24.00</td></tr>
+            <tr><td>sale_price</td><td>Optional. A lower price to show as a sale</td><td>20.00</td></tr>
+            <tr><td>postage</td><td>UK postage in pounds. 0 for free postage</td><td>3.95</td></tr>
+            <tr><td>stock</td><td>How many you have</td><td>5</td></tr>
+            <tr><td>status</td><td><b>draft</b> (hidden until you are ready) or <b>active</b> (on sale straight away). Blank means draft</td><td>draft</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+app.get("/seller/listings/import", async (c) => shell(c, "Upload listings", "/seller/listings", await ImportPage(c)));
+
+app.post("/seller/listings/import", async (c) => {
+  const shop = c.get("shop")!;
+  const db = c.env.DB;
+  const file = (await c.req.parseBody()).file;
+  const fail = async (errors: string[], fileName?: string) => shell(c, "Upload listings", "/seller/listings", await ImportPage(c, { errors, fileName }));
+  if (!(file instanceof File) || file.size === 0) return fail(["Please choose your completed CSV file."]);
+  if (file.size > 1024 * 1024) return fail(["That file is larger than 1 MB. Split it into smaller files."], file.name);
+  if (/\.(xlsx?|numbers|ods)$/i.test(file.name)) return fail(["That is a spreadsheet file, not a CSV. In your spreadsheet program choose “Save as” or “Download as” and pick CSV, then upload that file."], file.name);
+
+  const rows = parseCsv(decodeCsv(await file.arrayBuffer()));
+  if (rows.length === 0) return fail(["The file is empty."], file.name);
+  const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
+  const col = Object.fromEntries(IMPORT_COLUMNS.map((name) => [name, header.indexOf(name)])) as Record<(typeof IMPORT_COLUMNS)[number], number>;
+  const missing = IMPORT_COLUMNS.filter((name) => col[name] < 0 && !["sale_price", "status"].includes(name));
+  if (missing.length) return fail([`The heading row is missing: ${missing.join(", ")}. Download the template again and copy your rows into it.`], file.name);
+
+  const { results: cats } = await db.prepare("SELECT id, slug, name FROM categories").all<{ id: number; slug: string; name: string }>();
+  const norm = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
+  const catByKey = new Map<string, number>();
+  for (const cat of cats) {
+    catByKey.set(norm(cat.name), cat.id);
+    catByKey.set(norm(cat.slug), cat.id);
+    catByKey.set(norm(cat.name.split("&")[0]), cat.id);
+  }
+
+  const errors: string[] = [];
+  const good: ImportRow[] = [];
+  rows.slice(1).forEach((r, i) => {
+    const line = i + 2; // spreadsheet row number, counting the heading as row 1
+    const get = (name: (typeof IMPORT_COLUMNS)[number]) => (col[name] >= 0 ? (r[col[name]] ?? "").trim() : "");
+    const title = get("title");
+    if (title.toUpperCase().startsWith(EXAMPLE_PREFIX)) return;
+    const err = (msg: string) => errors.push(`Row ${line}${title ? ` (${title.slice(0, 40)})` : ""}: ${msg}`);
+    const before = errors.length;
+    if (!title) err("the title is empty.");
+    else if (title.length > 120) err("the title is longer than 120 characters.");
+    const description = get("description");
+    if (!description) err("the description is empty.");
+    else if (description.length > 5000) err("the description is longer than 5,000 characters.");
+    const category_id = catByKey.get(norm(get("category")));
+    if (!category_id) err(`“${get("category")}” is not one of our categories.`);
+    const price = toPence(get("price"));
+    if (!price || price < 50) err(`the price “${get("price")}” should be an amount of at least 0.50, such as 24.00.`);
+    const saleRaw = get("sale_price");
+    const sale = saleRaw ? toPence(saleRaw) : null;
+    if (saleRaw && (!sale || sale < 50 || (price !== null && sale >= price))) err(`the sale price “${saleRaw}” should be lower than the price.`);
+    const postage = toPence(get("postage") || "0");
+    if (postage === null) err(`the postage “${get("postage")}” should be an amount such as 3.95, or 0 for free postage.`);
+    const stockRaw = get("stock");
+    const stock = /^\d{1,4}$/.test(stockRaw) ? parseInt(stockRaw, 10) : NaN;
+    if (Number.isNaN(stock)) err(`the stock “${stockRaw}” should be a whole number.`);
+    const statusRaw = get("status").toLowerCase();
+    if (statusRaw && statusRaw !== "draft" && statusRaw !== "active") err(`the status “${get("status")}” should be draft or active.`);
+    if (errors.length === before)
+      good.push({ line, title, category_id: category_id!, description, price_pence: price!, sale_price_pence: sale, postage_pence: postage!, stock, status: statusRaw === "active" ? "active" : "draft" });
+  });
+
+  if (good.length + errors.length === 0) return fail(["There are no listings in the file yet. Add a row for each item under the heading row."], file.name);
+  if (good.length > IMPORT_MAX_ROWS) return fail([`The file has ${good.length} listings. Please upload at most ${IMPORT_MAX_ROWS} at a time.`], file.name);
+  if (errors.length) return fail(errors, file.name);
+
+  // All rows are valid: create them together, so a failure part-way cannot leave half a file uploaded.
+  await db.batch(
+    good.map((g) =>
+      db.prepare("INSERT INTO listings (shop_id, title, description, category_id, price_pence, sale_price_pence, postage_pence, stock, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(shop.id, g.title, g.description, g.category_id, g.price_pence, g.sale_price_pence, g.postage_pence, g.stock, g.status)
+    )
+  );
+  const drafts = good.filter((g) => g.status === "draft").length;
+  setFlash(c, "ok", `${good.length} listing${good.length === 1 ? "" : "s"} uploaded${drafts ? ` (${drafts} as draft${drafts === 1 ? "" : "s"})` : ""}. Open each one to add photos.`);
+  return c.redirect("/seller/listings");
+});
+
 app.get("/seller/listings/new", async (c) => shell(c, "Add a listing", "/seller/listings", await ListingForm(c, null, [])));
 app.post("/seller/listings", (c) => saveListing(c, null));
 
@@ -590,6 +736,86 @@ app.post("/seller/orders/:id/dispatch", async (c) => {
     .run();
   if (res.meta.changes) setFlash(c, "ok", "Order marked as posted.");
   return c.redirect(`/seller/orders/${id}`);
+});
+
+// ---------- Reviews ----------
+
+app.get("/seller/reviews", async (c) => {
+  const shop = c.get("shop")!;
+  const only = c.req.query("show") === "unanswered";
+  const [{ results }, summary] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT r.id, r.rating, r.body, r.created_at, r.reply, r.replied_at, r.listing_id, u.name, oi.title
+       FROM reviews r JOIN users u ON u.id = r.user_id JOIN order_items oi ON oi.id = r.order_item_id
+       WHERE r.shop_id = ? ${only ? "AND r.reply IS NULL" : ""} ORDER BY (r.reply IS NULL) DESC, r.id DESC LIMIT 200`
+    )
+      .bind(shop.id)
+      .all<any>(),
+    c.env.DB.prepare("SELECT AVG(rating) AS avg, COUNT(*) AS n, SUM(reply IS NULL) AS waiting FROM reviews WHERE shop_id = ?").bind(shop.id).first<{ avg: number | null; n: number; waiting: number | null }>(),
+  ]);
+  return shell(
+    c,
+    "Reviews",
+    "/seller/reviews",
+    <>
+      <div class="page-head">
+        <h1>Reviews</h1>
+        <div class="inline">
+          <a class={`btn small ${only ? "ghost" : ""}`} href="/seller/reviews">All</a>
+          <a class={`btn small ${only ? "" : "ghost"}`} href="/seller/reviews?show=unanswered">Waiting for a reply</a>
+        </div>
+      </div>
+      {summary && summary.n > 0 && (
+        <div class="stats">
+          <div><b>{(summary.avg ?? 0).toFixed(1)} <Stars rating={summary.avg} /></b><span>average rating</span></div>
+          <div><b>{summary.n}</b><span>review{summary.n === 1 ? "" : "s"}</span></div>
+          <div><b>{summary.waiting ?? 0}</b><span>waiting for a reply</span></div>
+        </div>
+      )}
+      <p class="muted">Your reply is public: it appears under the review on your item and shop pages. You can reply once to each review and edit your reply later.</p>
+      {results.length === 0 && <p class="empty">{only ? "You have replied to every review." : "No reviews yet. Buyers can review an item once you have marked the order as posted."}</p>}
+      {results.map((r) => (
+        <div class="panel" id={`review-${r.id}`}>
+          <p>
+            <Stars rating={r.rating} /> <b>{r.name.split(" ")[0]}</b> on{" "}
+            {r.listing_id ? <a href={`/item/${r.listing_id}`}>{r.title}</a> : r.title} <small>{fmtDate(r.created_at)}</small>
+          </p>
+          {r.body ? <p class="pre">{r.body}</p> : <p class="muted">No written review.</p>}
+          {r.reply ? (
+            <>
+              <div class="reply">
+                <b>Your reply</b> <small>{fmtDate(r.replied_at)}</small>
+                <p>{r.reply}</p>
+              </div>
+              <details class="review-form">
+                <summary>Edit your reply</summary>
+                <form method="post" action={`/seller/reviews/${r.id}/reply`} class="form">
+                  <Field label="Your reply" name="reply" value={r.reply} rows={3} maxlength={1000} hint="Clear the box and save to remove your reply." />
+                  <button class="btn small">Save reply</button>
+                </form>
+              </details>
+            </>
+          ) : (
+            <form method="post" action={`/seller/reviews/${r.id}/reply`} class="form">
+              <Field label="Reply publicly" name="reply" rows={3} required maxlength={1000} />
+              <button class="btn small">Post reply</button>
+            </form>
+          )}
+        </div>
+      ))}
+    </>
+  );
+});
+
+app.post("/seller/reviews/:id/reply", async (c) => {
+  const id = int(c.req.param("id"));
+  const reply = str((await c.req.parseBody()).reply, 1000);
+  const res = await c.env.DB.prepare("UPDATE reviews SET reply = ?, replied_at = CASE WHEN ? IS NULL THEN NULL ELSE datetime('now') END WHERE id = ? AND shop_id = ?")
+    .bind(reply || null, reply || null, id, c.get("shop")!.id)
+    .run();
+  if (!res.meta.changes) return c.notFound();
+  setFlash(c, "ok", reply ? "Your reply has been posted." : "Your reply has been removed.");
+  return c.redirect("/seller/reviews");
 });
 
 // ---------- Discount codes ----------

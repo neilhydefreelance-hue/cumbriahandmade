@@ -12,6 +12,7 @@ import cart from "./routes/cart";
 import account from "./routes/account";
 import seller from "./routes/seller";
 import admin from "./routes/admin";
+import design from "./routes/design";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -23,6 +24,7 @@ app.use(
       styleSrc: ["'self'"],
       scriptSrc: ["'self'"],
       scriptSrcAttr: ["'unsafe-inline'"], // small inline onchange handlers on sort/quantity selects
+      styleSrcAttr: ["'unsafe-inline'"], // per-shop colour variables on the shop page (validated hex values only)
       formAction: ["'self'", "https://checkout.stripe.com", "https://connect.stripe.com", "https://billing.stripe.com"],
       frameAncestors: ["'none'"],
     },
@@ -39,6 +41,7 @@ app.route("/", publicRoutes);
 app.route("/", auth);
 app.route("/", cart);
 app.route("/", account);
+app.route("/", design);
 app.route("/", seller);
 app.route("/", admin);
 

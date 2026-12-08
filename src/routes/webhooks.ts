@@ -8,15 +8,19 @@ import { applySubscription, refreshPayouts } from "./seller";
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 /**
- * Stripe webhook. Point one endpoint here with these events:
- * checkout.session.completed, checkout.session.async_payment_succeeded,
- * customer.subscription.created/updated/deleted, and (as a Connect event) account.updated.
+ * Stripe webhook. Two Stripe destinations point here, each with its own signing secret:
+ * - your account (STRIPE_WEBHOOK_SECRET): checkout.session.completed, checkout.session.async_payment_succeeded,
+ *   customer.subscription.created/updated/deleted
+ * - connected accounts (STRIPE_CONNECT_WEBHOOK_SECRET): account.updated
  */
 app.post("/webhooks/stripe", async (c) => {
-  const secret = c.env.STRIPE_WEBHOOK_SECRET;
-  if (!secret) return c.text("not configured", 503);
+  const secrets = [c.env.STRIPE_WEBHOOK_SECRET, c.env.STRIPE_CONNECT_WEBHOOK_SECRET].filter((s): s is string => !!s);
+  if (secrets.length === 0) return c.text("not configured", 503);
   const payload = await c.req.text();
-  if (!(await verifyWebhook(payload, c.req.header("stripe-signature"), secret))) return c.text("bad signature", 400);
+  const signature = c.req.header("stripe-signature");
+  let valid = false;
+  for (const s of secrets) valid = valid || (await verifyWebhook(payload, signature, s));
+  if (!valid) return c.text("bad signature", 400);
   const event = JSON.parse(payload);
   const obj = event.data?.object ?? {};
 

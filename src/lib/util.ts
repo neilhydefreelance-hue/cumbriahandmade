@@ -5,6 +5,8 @@ export type Env = {
   DB: D1Database;
   IMAGES: R2Bucket;
   ASSETS: Fetcher;
+  EMAIL?: SendEmail;
+  MAIL_FROM: string;
   SITE_NAME: string;
   SHOP_FEE_PENCE: string;
   TRIAL_DAYS: string;
@@ -12,6 +14,8 @@ export type Env = {
   ADMIN_EMAIL?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** Stripe signs events from connected (seller) accounts with a separate secret. */
+  STRIPE_CONNECT_WEBHOOK_SECRET?: string;
 };
 
 export type User = { id: number; email: string; name: string; role: "buyer" | "admin"; address_json: string | null };
@@ -34,6 +38,14 @@ export type Shop = {
   stripe_account_id: string | null;
   payouts_ready: number;
   created_at: string;
+  logo_key: string | null;
+  design_style: string;
+  accent_color: string | null;
+  bg_color: string | null;
+  text_color: string | null;
+  maker_name: string;
+  maker_bio: string;
+  maker_photo_key: string | null;
 };
 
 export type Vars = { user: User | null; shop: Shop | null; cartId: string | null; cartCount: number; flash: Flash | null };
