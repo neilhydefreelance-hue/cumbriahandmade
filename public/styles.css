@@ -271,3 +271,12 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .logo-preview { width: 84px; height: 84px; object-fit: cover; border-radius: 50%; border: 1px solid var(--line); }
 .maker-preview { width: 110px; height: 110px; object-fit: cover; border-radius: 50%; border: 1px solid var(--line); }
 @media (max-width: 800px) { .maker { flex-direction: column; align-items: center; text-align: center; } .shop-theme { padding: 18px; } }
+
+/* ---------- Returns and disputes ---------- */
+.msg.from-admin { background: #fdf6e3; border-color: #ecd9a0; justify-self: center; border-radius: 14px; max-width: 90%; }
+.msg small b { font-weight: 700; }
+.case-action { border-top: 1px solid var(--line); padding: 12px 0; }
+.case-action summary { cursor: pointer; font-weight: 700; }
+.case-action .form { margin-top: 12px; }
+.case-buttons { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }

@@ -225,6 +225,50 @@ await admin.post(`/admin/shops/${shopId}`, { status: "approved", note: "" });
 r = await guest.get(`/item/${listingId}`);
 check("reinstating a shop restores its items", r.status === 200);
 
+// Returns and disputes
+r = await buyer.get("/account/orders/" + orderId);
+check("order page offers to report a problem", r.text.includes("/account/orders/" + soId + "/problem"));
+r = await buyer.post("/account/orders/" + soId + "/problem", { reason: "return", wanted: "refund", body: "" });
+check("a problem needs a description", r.text.includes("describe the problem"));
+r = await buyer.post("/account/orders/" + soId + "/problem", { reason: "return", wanted: "refund", body: "The glaze colour does not suit my kitchen, I would like to send it back." });
+const caseId = r.path.match(new RegExp("/account/cases/(\\d+)"))?.[1];
+check("buyer can ask to return an item", !!caseId && r.text.includes("Return request") && r.text.includes("does not suit my kitchen"));
+r = await buyer.post("/account/orders/" + soId + "/problem", { reason: "other", wanted: "other", body: "A second one for the same order." });
+check("only one open case per order", r.path === "/account/cases/" + caseId && !r.text.includes("A second one"));
+check("buyer cannot escalate straight away", !r.text.includes("/escalate"));
+check("other people cannot see the case", (await guest.get("/account/cases/" + caseId)).path.startsWith("/login") && (await admin.get("/account/cases/" + caseId)).status === 404 && !(await admin.get("/seller/cases/" + caseId)).text.includes("does not suit my kitchen"));
+r = await seller.get("/seller/cases");
+check("seller sees it in one place with a count", r.text.includes("Returns &amp; disputes (1)") && r.text.includes("/seller/cases/" + caseId) && r.text.includes("needs your reply"));
+r = await seller.post("/seller/cases/" + caseId + "/reply", { body: "Sorry to hear that. Was it damaged at all?" });
+r = await buyer.get("/account/cases/" + caseId);
+check("seller reply reaches the buyer", r.text.includes("Was it damaged at all?") && (await buyer.get("/account")).text.includes("Returns &amp; problems (1)"));
+r = await seller.post("/seller/cases/" + caseId + "/accept", { outcome: "return", refund: "99999", body: "Send it back please." });
+check("refund cannot be more than the buyer paid", r.text.includes("refund amount between"));
+r = await seller.post("/seller/cases/" + caseId + "/decline", { body: "Sorry, glazed items are made to order." });
+r = await buyer.get("/account/cases/" + caseId);
+check("seller can decline with a reason", r.text.includes("made to order") && r.text.includes("declined") && r.text.includes("/escalate"));
+r = await buyer.post("/account/cases/" + caseId + "/escalate");
+r = await admin.get("/admin/cases");
+check("buyer can ask the site to step in", r.text.includes("Waiting for your decision (1)") && r.text.includes("/admin/cases/" + caseId));
+r = await admin.post("/admin/cases/" + caseId + "/close", { decision: "refund", refund: "5.00", body: "A part refund is fair here." });
+r = await admin.get("/admin/cases");
+check("admin decision flags a refund to send", r.text.includes("Refunds to send (1)"));
+r = await admin.post("/admin/cases/" + caseId + "/refunded");
+r = await buyer.get("/account/cases/" + caseId);
+check("buyer sees the decision and refund", r.text.includes("A part refund is fair here.") && r.text.includes("refund sent") && r.text.includes("£5.00") && r.text.includes("closed"));
+r = await seller.post("/seller/cases/" + caseId + "/reply", { body: "Too late to add this" });
+check("closed cases take no more messages", !(await buyer.get("/account/cases/" + caseId)).text.includes("Too late to add this"));
+r = await buyer.post("/account/orders/" + soId + "/problem", { reason: "damaged", wanted: "refund", body: "The handle arrived cracked in the post." });
+const case2 = r.path.match(new RegExp("/account/cases/(\\d+)"))?.[1];
+check("a new problem can be raised after the first is closed", !!case2 && case2 !== caseId && r.text.includes("Problem reported"));
+r = await seller.post("/seller/cases/" + case2 + "/accept", { outcome: "return", refund: "1.00", body: "Please post it back to 1 Fell Lane, Keswick. I will cover postage." });
+check("seller can agree to a return", r.text.includes("Has the item come back?") && (await buyer.get("/account/cases/" + case2)).text.includes("waiting for item to come back"));
+r = await seller.post("/seller/cases/" + case2 + "/received");
+check("confirming the return passes the refund to admin", (await admin.get("/admin/cases")).text.includes("Refunds to send (1)") && (await buyer.get("/account/cases/" + case2)).text.includes("refund being arranged"));
+r = await buyer.post("/account/cases/" + case2 + "/close");
+r = await admin.post("/admin/cases/" + case2 + "/refunded");
+check("buyer can close and the refund still completes", (await buyer.get("/account/cases/" + case2)).text.includes("refund sent") && (await seller.get("/seller/cases")).text.includes("Closed"));
+
 // Shop design: logo, style, colours and "meet the maker"
 const shopSlug = (await guest.get("/shops")).text.match(new RegExp('href="/shop/([^"]*' + stamp + '[^"]*)"'))?.[1];
 const designForm = (over = {}) => {

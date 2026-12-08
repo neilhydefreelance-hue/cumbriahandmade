@@ -13,6 +13,7 @@ import account from "./routes/account";
 import seller from "./routes/seller";
 import admin from "./routes/admin";
 import design from "./routes/design";
+import cases from "./routes/cases";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -42,6 +43,7 @@ app.route("/", auth);
 app.route("/", cart);
 app.route("/", account);
 app.route("/", design);
+app.route("/", cases);
 app.route("/", seller);
 app.route("/", admin);
 

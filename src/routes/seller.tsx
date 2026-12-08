@@ -98,11 +98,13 @@ export async function sellerShell(c: Ctx, title: string, active: string, body: C
   const shop = c.get("shop")!;
   const unread = await unreadCount(c);
   const waiting = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM reviews WHERE shop_id = ? AND reply IS NULL").bind(shop.id).first<{ n: number }>();
+  const cases = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cases WHERE shop_id = ? AND status != 'closed' AND waiting_on = 'seller'").bind(shop.id).first<{ n: number }>();
   const links = [
     ["/seller", "Dashboard"],
     ["/seller/listings", "Listings"],
     ["/seller/orders", "Orders"],
     ["/seller/reviews", waiting?.n ? `Reviews (${waiting.n})` : "Reviews"],
+    ["/seller/cases", cases?.n ? `Returns & disputes (${cases.n})` : "Returns & disputes"],
     ["/seller/discounts", "Discount codes"],
     ["/messages", unread ? `Messages (${unread})` : "Messages"],
     ["/seller/design", "Shop design"],

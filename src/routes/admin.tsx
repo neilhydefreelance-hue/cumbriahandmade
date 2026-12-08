@@ -9,7 +9,7 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.use("/admin/*", requireAdmin);
 app.use("/admin", requireAdmin);
 
-const shell = (c: Ctx, title: string, active: string, body: Child) =>
+export const adminShell = (c: Ctx, title: string, active: string, body: Child) =>
   page(
     c,
     title,
@@ -20,6 +20,7 @@ const shell = (c: Ctx, title: string, active: string, body: Child) =>
           ["/admin", "Shops"],
           ["/admin/listings", "Listings"],
           ["/admin/orders", "Orders"],
+          ["/admin/cases", "Returns & disputes"],
           ["/admin/users", "Users"],
         ].map(([href, label]) => (
           <a href={href} class={href === active ? "on" : ""}>{label}</a>
@@ -28,6 +29,8 @@ const shell = (c: Ctx, title: string, active: string, body: Child) =>
       <div class="dash-main">{body}</div>
     </div>
   );
+
+const shell = adminShell;
 
 app.get("/admin", async (c) => {
   const { results } = await c.env.DB.prepare(

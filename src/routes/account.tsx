@@ -12,10 +12,14 @@ app.use("/account", requireUser);
 app.use("/messages/*", requireUser);
 app.use("/messages", requireUser);
 
-async function shell(c: Ctx, title: string, active: string, body: Child) {
+const shell = (c: Ctx, title: string, active: string, body: Child) => accountShell(c, title, active, body);
+
+export async function accountShell(c: Ctx, title: string, active: string, body: Child) {
   const unread = await unreadCount(c);
+  const cases = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM cases WHERE buyer_id = ? AND status != 'closed' AND waiting_on = 'buyer'").bind(c.get("user")!.id).first<{ n: number }>();
   const links = [
     ["/account", "Orders"],
+    ["/account/cases", cases?.n ? `Returns & problems (${cases.n})` : "Returns & problems"],
     ["/account/favourites", "Favourites"],
     ["/messages", unread ? `Messages (${unread})` : "Messages"],
     ["/account/profile", "Profile"],
@@ -72,7 +76,8 @@ app.get("/account/orders/:id", async (c) => {
   const { results: items } = await c.env.DB.prepare(
     `SELECT oi.id, oi.title, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at,
             so.postage_pence, so.discount_pence, so.total_pence AS so_total, s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
-            r.rating AS my_rating, r.body AS my_review
+            r.rating AS my_rating, r.body AS my_review,
+            (SELECT k.id FROM cases k WHERE k.shop_order_id = so.id AND k.status != 'closed') AS case_id
      FROM order_items oi JOIN shop_orders so ON so.id = oi.shop_order_id JOIN shops s ON s.id = so.shop_id
      LEFT JOIN reviews r ON r.order_item_id = oi.id
      WHERE so.order_id = ? ORDER BY so.id, oi.id`
@@ -136,7 +141,12 @@ app.get("/account/orders/:id", async (c) => {
             Postage {g[0].postage_pence ? gbp(g[0].postage_pence) : "free"}
             {g[0].discount_pence > 0 && <> · Discount −{gbp(g[0].discount_pence)}</>} · Shop total {gbp(g[0].so_total)}
           </p>
-          <a class="btn ghost small" href={`/messages/new?shop=${g[0].shop_id}`}>Message {g[0].shop_name}</a>
+          <a class="btn ghost small" href={`/messages/new?shop=${g[0].shop_id}`}>Message {g[0].shop_name}</a>{" "}
+          {g[0].case_id ? (
+            <a class="btn ghost small" href={`/account/cases/${g[0].case_id}`}>View your return or problem</a>
+          ) : (
+            ["paid", "dispatched"].includes(g[0].so_status) && <a class="btn ghost small" href={`/account/orders/${g[0].so_id}/problem`}>Report a problem or return</a>
+          )}
         </div>
       ))}
     </>
