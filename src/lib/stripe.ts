@@ -36,6 +36,22 @@ export async function stripe<T = any>(
   return json as T;
 }
 
+/** Stripe's v2 API (used for connected accounts): JSON bodies and a dated version header. */
+export const STRIPE_V2_VERSION = "2026-11-18.endive";
+
+export async function stripeV2<T = any>(env: Env, method: "GET" | "POST", path: string, body?: Record<string, unknown>, idempotencyKey?: string): Promise<T> {
+  if (!env.STRIPE_SECRET_KEY) throw new StripeError("Stripe is not configured");
+  const headers: Record<string, string> = { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Stripe-Version": STRIPE_V2_VERSION };
+  if (body) headers["Content-Type"] = "application/json";
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  const res = await fetch(`https://api.stripe.com/v2${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let json: any = null;
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  if (!res.ok) throw new StripeError(`${json?.error?.message ?? text.slice(0, 400)} (v2 ${path.split("?")[0]} ${res.status}${json?.error?.code ? " " + json.error.code : ""})`);
+  return json as T;
+}
+
 /** Verify a Stripe webhook signature (HMAC-SHA256 over "timestamp.payload"). */
 export async function verifyWebhook(payload: string, header: string | undefined, secret: string): Promise<boolean> {
   if (!header) return false;

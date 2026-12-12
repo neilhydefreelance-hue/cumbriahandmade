@@ -4,7 +4,7 @@ import type { Ctx, Env, Shop, Vars } from "../lib/util";
 import { demoMode, fmtDate, gbp, int, orderNo, setFlash, shopIsLive, slugify, str, stripeReady, toPence } from "../lib/util";
 import { requireShop, requireUser } from "../lib/auth";
 import { unreadCount } from "../lib/orders";
-import { stripe } from "../lib/stripe";
+import { stripe, stripeV2 } from "../lib/stripe";
 import { decodeCsv, parseCsv, toCsv } from "../lib/csv";
 import { Field, Img, Stars, StatusTag, page } from "../views/layout";
 
@@ -129,6 +129,14 @@ export async function sellerShell(c: Ctx, title: string, active: string, body: C
 app.get("/seller", async (c) => {
   const shop = c.get("shop")!;
   const demo = demoMode(c.env);
+  // Stripe may finish checking a seller's details after they return, so look again whenever the dashboard is opened.
+  if (!demo && stripeReady(c.env) && shop.stripe_account_id && !shop.payouts_ready) {
+    try {
+      if (await refreshPayouts(c.env, shop.id, shop.stripe_account_id)) shop.payouts_ready = 1;
+    } catch (e) {
+      console.error("payout refresh failed", e);
+    }
+  }
   const subOk = ["trialing", "active"].includes(shop.subscription_status);
   const [stats, toPost, live] = await Promise.all([
     c.env.DB.prepare("SELECT COUNT(*) AS orders, COALESCE(SUM(total_pence), 0) AS revenue FROM shop_orders WHERE shop_id = ? AND status IN ('paid','dispatched')").bind(shop.id).first<{ orders: number; revenue: number }>(),
@@ -266,9 +274,20 @@ app.post("/seller/billing", async (c) => {
   }
 });
 
+/** Ask Stripe whether a seller's account can receive money from the site yet, and record the answer. */
 export async function refreshPayouts(env: Env, shopId: number, accountId: string) {
-  const acct = await stripe(env, "GET", `/accounts/${accountId}`);
-  const ready = acct.payouts_enabled && acct.capabilities?.transfers === "active" ? 1 : 0;
+  let ready = 0;
+  try {
+    const acct = await stripeV2(env, "GET", `/core/accounts/${encodeURIComponent(accountId)}?include[0]=configuration.recipient&include[1]=requirements`);
+    const transfers = acct?.configuration?.recipient?.capabilities?.stripe_balance?.stripe_transfers;
+    ready = transfers?.status === "active" ? 1 : 0;
+    if (!ready) console.log("payouts not ready", accountId, JSON.stringify({ transfers, requirements: acct?.requirements?.summary ?? null }).slice(0, 600));
+  } catch (e) {
+    // Accounts created before the move to Stripe's v2 accounts API are read the old way.
+    console.error("v2 account lookup failed, trying v1", e);
+    const acct = await stripe(env, "GET", `/accounts/${accountId}`);
+    ready = acct.capabilities?.transfers === "active" ? 1 : 0;
+  }
   await env.DB.prepare("UPDATE shops SET payouts_ready = ? WHERE id = ? AND stripe_account_id = ?").bind(ready, shopId, accountId).run();
   return ready === 1;
 }
@@ -289,18 +308,30 @@ app.post("/seller/payouts/connect", async (c) => {
   try {
     let accountId = shop.stripe_account_id;
     if (!accountId) {
-      const acct = await stripe(c.env, "POST", "/accounts", {
-        type: "express",
-        country: "GB",
-        email: user.email,
-        capabilities: { transfers: { requested: true } },
-        business_profile: { name: shop.name, url: `${origin}/shop/${shop.slug}` },
-        metadata: { shop_id: shop.id },
-      });
+      // Stripe's v2 accounts API. The seller only receives transfers from the site ("recipient"),
+      // uses Stripe's Express dashboard, and the site carries fees and losses, as with Express before.
+      const acct = await stripeV2(
+        c.env,
+        "POST",
+        "/core/accounts",
+        {
+          contact_email: user.email,
+          display_name: shop.name,
+          dashboard: "express",
+          identity: { country: "gb" },
+          configuration: { recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } },
+          defaults: { responsibilities: { fees_collector: "application", losses_collector: "application" } },
+          metadata: { shop_id: String(shop.id) },
+        },
+        `shop-account-${shop.id}`
+      );
       accountId = acct.id as string;
       await c.env.DB.prepare("UPDATE shops SET stripe_account_id = ? WHERE id = ?").bind(accountId, shop.id).run();
     }
-    const link = await stripe(c.env, "POST", "/account_links", { account: accountId, type: "account_onboarding", refresh_url: `${origin}/seller`, return_url: `${origin}/seller/payouts/return` });
+    const link = await stripeV2(c.env, "POST", "/core/account_links", {
+      account: accountId,
+      use_case: { type: "account_onboarding", account_onboarding: { refresh_url: `${origin}/seller`, return_url: `${origin}/seller/payouts/return` } },
+    });
     return c.redirect(link.url, 303);
   } catch (e) {
     console.error("connect onboarding failed", e);
