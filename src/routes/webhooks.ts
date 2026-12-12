@@ -4,6 +4,7 @@ import { int } from "../lib/util";
 import { verifyWebhook } from "../lib/stripe";
 import { markOrderPaid, transferToSellers } from "../lib/orders";
 import { applySubscription, refreshPayouts } from "./seller";
+import { markStallPaid } from "./events";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -32,7 +33,11 @@ app.post("/webhooks/stripe", async (c) => {
     switch (event.type) {
       case "checkout.session.completed":
       case "checkout.session.async_payment_succeeded": {
-        if (obj.mode === "payment" && obj.payment_status === "paid") {
+        if (obj.mode === "payment" && obj.payment_status === "paid" && obj.metadata?.kind === "stall") {
+          // A stall booking: the fee stays with the site, so there is nothing to pass on to a seller.
+          const bookingId = int(obj.metadata?.booking_id);
+          if (Number.isFinite(bookingId)) await markStallPaid(c.env, bookingId, obj.payment_intent, new URL(c.req.url).origin);
+        } else if (obj.mode === "payment" && obj.payment_status === "paid") {
           const orderId = int(obj.metadata?.order_id ?? obj.client_reference_id);
           if (Number.isFinite(orderId)) {
             await markOrderPaid(c.env, orderId, obj.payment_intent);

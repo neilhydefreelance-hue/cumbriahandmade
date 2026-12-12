@@ -42,6 +42,7 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
               <button type="submit">Search</button>
             </form>
             <nav class="user-nav" aria-label="Account">
+              <a href="/events">Events</a>
               {user ? (
                 <>
                   {user.role === "admin" && <a href="/admin">Admin</a>}
@@ -86,6 +87,7 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
               <b>Buy</b>
               <a href="/search">All items</a>
               <a href="/shops">Our makers</a>
+              <a href="/events">Events</a>
               <a href="/help/buying">Delivery &amp; returns</a>
             </div>
             <div>

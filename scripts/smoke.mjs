@@ -336,6 +336,67 @@ r = await seller.post("/seller/design", designForm({ reset_colours: "1", remove_
 r = await guest.get("/shop/" + shopSlug);
 check("colours reset and logo removal work", r.text.includes("shop-style-modern") && r.text.includes("--s-accent:#7b5a8e") && !r.text.includes("avatar logo") && (await fetch(BASE + "/img/" + logoKey)).status === 404);
 
+// Events and stall bookings
+const evDate = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+const evTitle = "Keswick Makers Market " + stamp;
+let stallIds = [];
+const evForm = (over = {}) => {
+  const fd = new FormData();
+  const v = { title: evTitle, event_date: evDate, start_time: "10:00", end_time: "16:00", venue: "Keswick Market Square", address: "Market Square, Keswick CA12 5JR", summary: "A spring market of local makers.", description: "Set up from 8am.\n\nRefunds up to 14 days before.", status: "draft",
+    stall_name_0: "Standard table", stall_price_0: "25.00", stall_qty_0: "1", stall_desc_0: "6ft table and two chairs",
+    stall_name_1: "Community table", stall_price_1: "0", stall_qty_1: "5", ...over };
+  stallIds.forEach((id, i) => fd.set("stall_id_" + i, id));
+  for (const [k, val] of Object.entries(v)) fd.set(k, val);
+  return fd;
+};
+check("events page loads for everyone", (await guest.get("/events")).status === 200);
+r = await buyer.post("/admin/events", evForm());
+check("only the admin can add events", !(await admin.get("/admin/events")).text.includes(evTitle));
+r = await admin.post("/admin/events", evForm({ end_time: "09:00" }));
+check("event times are checked", r.text.includes("end time must be after"));
+r = await admin.post("/admin/events", evForm());
+const eventId = r.path.match(new RegExp("/admin/events/(\\d+)"))?.[1];
+stallIds = [...r.text.matchAll(new RegExp('name="stall_id_\\d" value="(\\d+)"', "g"))].map((m) => m[1]);
+check("admin can create an event with stalls", !!eventId && r.text.includes("Event created") && stallIds.length === 2);
+check("draft events are hidden", (await guest.get("/events/" + eventId)).status === 404 && !(await guest.get("/events")).text.includes(evTitle));
+r = await admin.post("/admin/events/" + eventId, evForm({ status: "published" }));
+r = await guest.get("/events");
+check("published event is listed", r.text.includes(evTitle) && r.text.includes("Stalls from"));
+r = await guest.get("/events/" + eventId);
+check("event page shows stalls and prices", r.text.includes("Standard table") && r.text.includes("£25.00") && r.text.includes("1 of 1 left") && r.text.includes("Free") && r.text.includes("/events/" + eventId + "/book?stall=" + stallIds[0]));
+check("booking needs an account", (await guest.get("/events/" + eventId + "/book?stall=" + stallIds[0])).path.startsWith("/login"));
+const bookForm = (stall, over = {}) => ({ stall, business_name: "Ben's Bowls", sells: "Hand-turned wooden bowls and spoons.", phone: "07400 123456", notes: "", ...over });
+r = await buyer.post("/events/" + eventId + "/book", bookForm(stallIds[0], { phone: "call me" }));
+check("booking details are checked", r.text.includes("enter a phone number"));
+r = await buyer.post("/events/" + eventId + "/book", bookForm(stallIds[0]));
+const bookingId = r.path.match(new RegExp("/events/booking/(\\d+)"))?.[1];
+check("a maker can book and pay for a stall", !!bookingId && r.text.includes("Your stall is booked") && r.text.includes("Standard table") && r.text.includes("£25.00"));
+r = await buyer.post("/events/" + eventId + "/book", bookForm(stallIds[1]));
+check("one booking per account per event", r.path === "/events/booking/" + bookingId);
+r = await seller.post("/events/" + eventId + "/book", bookForm(stallIds[0], { business_name: "Fellside Pottery" }));
+check("a full stall cannot be booked", r.text.includes("fully booked") && (await guest.get("/events/" + eventId)).text.includes("Fully booked"));
+r = await seller.post("/events/" + eventId + "/book", bookForm(stallIds[1], { business_name: "Fellside Pottery" }));
+const booking2 = r.path.match(new RegExp("/events/booking/(\\d+)"))?.[1];
+check("free stalls are confirmed without payment", !!booking2 && r.text.includes("Your stall is booked") && r.text.includes("confirmed"));
+check("bookings are private", (await seller.get("/events/booking/" + bookingId)).status === 404 && (await guest.get("/events/booking/" + bookingId)).path.startsWith("/login"));
+check("maker sees their stall bookings", (await buyer.get("/account/stalls")).text.includes(evTitle));
+r = await admin.get("/admin/events/" + eventId + "/bookings");
+check("admin sees who has booked", r.text.includes("Ben&#39;s Bowls") && r.text.includes("Fellside Pottery") && r.text.includes("07400 123456") && r.text.includes("£25.00"));
+const evCsv = await (await fetch(BASE + "/admin/events/" + eventId + "/bookings.csv", { headers: { Cookie: [...admin.jar].map(([k, v]) => k + "=" + v).join("; ") } })).text();
+check("admin can download the stall list", evCsv.includes("Reference,Status,Stall") && evCsv.includes("Ben's Bowls") && evCsv.includes("Fellside Pottery"));
+check("the stall list is admin only", !(await (await fetch(BASE + "/admin/events/" + eventId + "/bookings.csv", { redirect: "manual" })).text()).includes("Ben's Bowls"));
+r = await admin.post("/admin/events/" + eventId, evForm({ status: "published", stall_qty_0: "0" }));
+check("stall numbers cannot drop below bookings", r.text.includes("cannot be lower"));
+r = await admin.post("/admin/events/bookings/" + bookingId + "/cancel", { refund: "yes", body: "Sorry, we have had to reduce the number of tables." });
+check("admin can cancel a booking with a refund", r.text.includes("Refund to send: £25.00") && (await guest.get("/events/" + eventId)).text.includes("1 of 1 left"));
+check("maker is told a refund is coming", (await buyer.get("/events/booking/" + bookingId)).text.includes("refund is being arranged"));
+r = await admin.post("/admin/events/bookings/" + bookingId + "/refunded");
+check("refund can be marked as sent", (await buyer.get("/events/booking/" + bookingId)).text.includes("has been refunded") && !(await admin.get("/admin/events/" + eventId + "/bookings")).text.includes("Refund to send"));
+r = await admin.post("/admin/events/" + eventId, evForm({ status: "cancelled" }));
+check("cancelling an event cancels its bookings", r.text.includes("Event cancelled") && (await seller.get("/events/booking/" + booking2)).text.includes("This event has been cancelled"));
+r = await guest.get("/events/" + eventId);
+check("a cancelled event cannot be booked", r.text.includes("has been cancelled") && !r.text.includes("/book?stall="));
+
 // Forgotten password: the local dev server writes "sent" emails to .wrangler/tmp/email
 const { readdirSync, statSync, readFileSync } = await import("node:fs");
 const { join } = await import("node:path");

@@ -286,3 +286,28 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 /* ---------- Listing video ---------- */
 .item-video { width: 100%; margin-top: 12px; border-radius: var(--radius); background: #000; max-height: 520px; display: block; }
 .video-edit { width: 100%; max-width: 360px; border-radius: 8px; background: #000; display: block; margin-bottom: 6px; }
+
+/* ---------- Events and stall bookings ---------- */
+.event-list { display: grid; gap: 16px; margin-top: 18px; }
+.event-card { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; color: inherit; text-decoration: none; }
+.event-card:hover { border-color: var(--green); }
+.event-card img { width: 200px; height: 140px; object-fit: cover; border-radius: 8px; display: block; }
+.event-card h2 { margin: 0 0 6px; }
+.event-card p { margin: 0 0 4px; }
+.event-date-block { width: 200px; height: 140px; border-radius: 8px; background: var(--green); color: #fff; display: grid; place-content: center; text-align: center; }
+.event-date-block b { font-size: 3rem; line-height: 1; font-family: Georgia, serif; }
+.event-date-block span { text-transform: uppercase; letter-spacing: .12em; font-size: .9rem; }
+.event-detail { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 28px; align-items: start; }
+.event-img { width: 100%; max-height: 380px; object-fit: cover; border-radius: var(--radius); display: block; margin-bottom: 16px; }
+.event-when { font-size: 1.1rem; }
+.event-thumb { width: 160px; height: 100px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.stall-option { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.stall-option p { margin: 2px 0; }
+.stall-option .price { font-weight: 700; color: var(--green-dark); margin-left: 6px; }
+.stall-row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.stall-row > label:nth-of-type(4), .stall-row > small { grid-column: 1 / -1; }
+.refund-box { background: #fdf6e3; border: 1px solid #ecd9a0; border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+.refund-box p { margin: 0 0 8px; }
+.booking h2 { margin: 0; }
+
+@media (max-width: 800px) { .event-card { grid-template-columns: 1fr; } .event-card img, .event-date-block { width: 100%; } .event-detail { grid-template-columns: 1fr; } .stall-row { grid-template-columns: 1fr 1fr; } .stall-row > label:first-of-type { grid-column: 1 / -1; } }

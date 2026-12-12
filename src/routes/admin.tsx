@@ -21,6 +21,7 @@ export const adminShell = (c: Ctx, title: string, active: string, body: Child) =
           ["/admin/listings", "Listings"],
           ["/admin/orders", "Orders"],
           ["/admin/cases", "Returns & disputes"],
+          ["/admin/events", "Events"],
           ["/admin/users", "Users"],
         ].map(([href, label]) => (
           <a href={href} class={href === active ? "on" : ""}>{label}</a>

@@ -20,6 +20,7 @@ export async function accountShell(c: Ctx, title: string, active: string, body: 
   const links = [
     ["/account", "Orders"],
     ["/account/cases", cases?.n ? `Returns & problems (${cases.n})` : "Returns & problems"],
+    ["/account/stalls", "Stall bookings"],
     ["/account/favourites", "Favourites"],
     ["/messages", unread ? `Messages (${unread})` : "Messages"],
     ["/account/profile", "Profile"],
