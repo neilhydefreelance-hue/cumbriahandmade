@@ -409,7 +409,7 @@ for (const role of ["buyer", "seller", "admin"] as const) {
     const body = str((await c.req.parseBody()).body, 2000);
     if (body && k.status !== "closed") {
       // A reply hands the turn to the other side, except while the admin is deciding.
-      const waiting = k.status === "escalated" ? "admin" : role === "buyer" ? "seller" : role === "seller" ? "buyer" : k.waiting_on;
+      const waiting = k.status === "escalated" || k.refund_status === "due" ? "admin" : role === "buyer" ? "seller" : role === "seller" ? "buyer" : k.waiting_on;
       await addEntry(c, k.id, role, "", body, "waiting_on = ?", [waiting]);
       if (role !== "buyer") notify(c, "buyer", k, role === "admin" ? "Cumbria Handmade has replied" : `${k.shop_name} has replied`, `There is a new message about your ${k.kind === "return" ? "return" : "problem"} on order ${orderNo(k.shop_order_id)}.`);
       if (role !== "seller") notify(c, "seller", k, role === "admin" ? "Cumbria Handmade has replied" : "The buyer has replied", `There is a new message about a ${k.kind === "return" ? "return" : "problem"} on order ${orderNo(k.shop_order_id)}.`);
