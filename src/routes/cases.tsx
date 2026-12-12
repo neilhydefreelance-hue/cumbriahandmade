@@ -65,7 +65,8 @@ const RefundNote = ({ k }: { k: any }) =>
   k.refund_status === "due" ? <span class="tag warn">refund being arranged</span> :
   k.refund_status === "awaiting_return" ? <span class="tag warn">waiting for item to come back</span> : null;
 
-const CASE_SELECT = `k.*, so.order_id, so.total_pence AS so_total, so.status AS so_status, so.tracking, so.dispatched_at,
+const CASE_SELECT = `k.*, so.order_id, so.total_pence AS so_total, so.status AS so_status, so.tracking, so.dispatched_at, so.transfer_ref,
+  (SELECT o.payment_ref FROM orders o WHERE o.id = so.order_id) AS payment_ref,
   s.name AS shop_name, s.slug AS shop_slug, s.user_id AS seller_user_id, u.name AS buyer_name, u.email AS buyer_email,
   (SELECT GROUP_CONCAT(oi.title, ', ') FROM order_items oi WHERE oi.shop_order_id = k.shop_order_id) AS titles
   FROM cases k JOIN shop_orders so ON so.id = k.shop_order_id JOIN shops s ON s.id = k.shop_id JOIN users u ON u.id = k.buyer_id`;
@@ -270,6 +271,46 @@ app.get("/admin/cases", async (c) => {
   );
 });
 
+/** Stripe dashboard address for a payment or transfer; sandbox and test keys live under /test. */
+const stripeDashboard = (c: Ctx, path: string) => `https://dashboard.stripe.com${c.env.STRIPE_SECRET_KEY?.startsWith("sk_live_") || c.env.STRIPE_SECRET_KEY?.startsWith("rk_live_") ? "" : "/test"}/${path}`;
+
+const StripeRefundSteps = ({ c, k }: { c: Ctx; k: any }) => {
+  const isPayment = typeof k.payment_ref === "string" && /^pi_[A-Za-z0-9]+$/.test(k.payment_ref);
+  const isTransfer = typeof k.transfer_ref === "string" && /^tr_[A-Za-z0-9]+$/.test(k.transfer_ref);
+  return (
+    <>
+      <ol class="steps">
+        <li>
+          {isPayment ? (
+            <>
+              <a class="btn small" href={stripeDashboard(c, `payments/${k.payment_ref}`)} target="_blank" rel="noopener noreferrer">Open this payment in Stripe</a>{" "}
+              and choose <b>Refund</b>. Enter <b>{gbp(k.refund_pence)}</b>.
+            </>
+          ) : (
+            <>Find the payment for order {orderNo(k.shop_order_id)} in your Stripe dashboard and refund <b>{gbp(k.refund_pence)}</b>.</>
+          )}
+        </li>
+        <li>
+          {isTransfer ? (
+            <>
+              Take the money back from the seller:{" "}
+              <a href={stripeDashboard(c, `connect/transfers/${k.transfer_ref}`)} target="_blank" rel="noopener noreferrer">open the transfer in Stripe</a> and choose <b>Reverse transfer</b>.
+            </>
+          ) : (
+            <>If the seller has already been paid for this order, reverse that transfer in Stripe too.</>
+          )}
+        </li>
+        <li>Come back here and confirm below, so the buyer is told.</li>
+      </ol>
+      <p class="muted">
+        Stripe opens in a new tab; sign in to the same Stripe account the site uses.
+        {isPayment && <> Payment reference: <code>{k.payment_ref}</code>.</>}
+        {isTransfer && <> Transfer reference: <code>{k.transfer_ref}</code>.</>}
+      </p>
+    </>
+  );
+};
+
 // ---------- Detail page (shared by buyer, seller and admin) ----------
 
 async function showCase(c: Ctx, role: Role) {
@@ -351,7 +392,7 @@ async function showCase(c: Ctx, role: Role) {
       {role === "admin" && k.refund_status === "due" && (
         <div class="panel">
           <h2>Refund to send: {gbp(k.refund_pence)}</h2>
-          <p>Refund the buyer from the payment in your Stripe dashboard (and reverse the transfer to the seller), then confirm here.</p>
+          <StripeRefundSteps c={c} k={k} />
           <form method="post" action={`${url}/refunded`} class="form"><button class="btn">Mark refund as sent</button></form>
         </div>
       )}

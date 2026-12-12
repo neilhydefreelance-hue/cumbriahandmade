@@ -174,6 +174,9 @@ app.get("/item/:id", async (c) => {
               ))}
             </div>
           )}
+          {l.video_key && (
+            <video class="item-video" src={`/img/${l.video_key}`} controls preload="metadata" playsinline aria-label={`Video of ${l.title}`}></video>
+          )}
         </div>
         <div class="item-info">
           {l.category_name && <a class="crumb" href={`/c/${l.category_slug}`}>{l.category_name}</a>}
@@ -335,15 +338,28 @@ app.post("/favourites/:id", async (c) => {
 app.get("/img/*", async (c) => {
   const key = c.req.path.slice("/img/".length);
   if (!/^[a-z0-9/_.-]+$/i.test(key) || key.includes("..")) return c.notFound();
-  const obj = await c.env.IMAGES.get(key);
+  // Videos are fetched in pieces (Range requests); phones will not play them otherwise.
+  const wantsRange = /^bytes=\d*-\d*$/.test(c.req.header("range") ?? "");
+  let obj: R2ObjectBody | null;
+  try {
+    obj = await c.env.IMAGES.get(key, wantsRange ? { range: c.req.raw.headers } : undefined);
+  } catch {
+    return new Response("Range not satisfiable", { status: 416 });
+  }
   if (!obj) return c.notFound();
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+  const headers: Record<string, string> = {
+    "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+    "Cache-Control": "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff",
+    "Accept-Ranges": "bytes",
+  };
+  const range = obj.range as { offset?: number; length?: number } | undefined;
+  if (wantsRange && range && typeof range.offset === "number" && typeof range.length === "number" && range.length < obj.size) {
+    headers["Content-Range"] = `bytes ${range.offset}-${range.offset + range.length - 1}/${obj.size}`;
+    headers["Content-Length"] = String(range.length);
+    return new Response(obj.body, { status: 206, headers });
+  }
+  return new Response(obj.body, { headers });
 });
 
 const HELP: Record<string, { title: string; body: any }> = {

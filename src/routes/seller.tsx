@@ -394,6 +394,18 @@ export function sniffImage(b: Uint8Array): { ext: string; type: string } | null 
   return null;
 }
 
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+
+/** Recognise a video by its first bytes: MP4/MOV ("ftyp" box) or WebM (EBML header). */
+export function sniffVideo(b: Uint8Array): { ext: string; type: string } | null {
+  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+    const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
+    return brand === "qt  " ? { ext: "mov", type: "video/quicktime" } : { ext: "mp4", type: "video/mp4" };
+  }
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return { ext: "webm", type: "video/webm" };
+  return null;
+}
+
 async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: string }[], error?: string) {
   const { results: cats } = await c.env.DB.prepare("SELECT id, name FROM categories ORDER BY position").all<{ id: number; name: string }>();
   const pounds = (p: number | null | undefined) => (p ? (p / 100).toFixed(2) : "");
@@ -438,6 +450,18 @@ async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: 
           <input type="file" name="images" accept="image/jpeg,image/png,image/webp" multiple />
           <small>Up to {MAX_IMAGES} photos per listing. JPEG, PNG or WebP, 5 MB each at most.</small>
         </label>
+        {l?.video_key && (
+          <div class="field">
+            <span>Current video</span>
+            <video class="video-edit" src={`/img/${l.video_key}`} controls preload="metadata" playsinline></video>
+            <label class="check"><input type="checkbox" name="remove_video" value="1" /> Remove video</label>
+          </div>
+        )}
+        <label class="field">
+          <span>{l?.video_key ? "Replace video" : "Add a video (optional)"}</span>
+          <input type="file" name="video" accept="video/mp4,video/webm,video/quicktime" />
+          <small>One short video per listing, for example the item being made or turned in the hand. MP4 works best; WebM and MOV are accepted. 50 MB at most.</small>
+        </label>
         <label class="field">
           <span>Status</span>
           <select name="status">
@@ -479,7 +503,7 @@ async function saveListing(c: Ctx, id: number | null) {
     status: one(f.status) === "draft" ? "draft" : "active",
   };
   const images = id ? (await db.prepare("SELECT id, r2_key FROM listing_images WHERE listing_id = ? ORDER BY position, id").bind(id).all<{ id: number; r2_key: string }>()).results : [];
-  const fail = async (error: string) => shell(c, "Listing", "/seller/listings", await ListingForm(c, { ...v, price_pence: v.price_pence ?? 0, postage_pence: v.postage_pence ?? 0 }, images, error));
+  const fail = async (error: string) => shell(c, "Listing", "/seller/listings", await ListingForm(c, { ...v, price_pence: v.price_pence ?? 0, postage_pence: v.postage_pence ?? 0, video_key: existing?.video_key ?? null }, images, error));
 
   if (!v.title || !v.description) return fail("Please give your listing a title and a description.");
   if (!Number.isFinite(v.category_id) || !(await db.prepare("SELECT 1 AS x FROM categories WHERE id = ?").bind(v.category_id).first())) return fail("Please choose a category.");
@@ -501,6 +525,15 @@ async function saveListing(c: Ctx, id: number | null) {
     uploads.push({ key: `listings/${shop.id}/${crypto.randomUUID()}.${kind.ext}`, type: kind.type, data });
   }
 
+  const videoFile = one(f.video);
+  let video: { key: string; type: string; file: File } | null = null;
+  if (videoFile instanceof File && videoFile.size > 0) {
+    if (videoFile.size > MAX_VIDEO_BYTES) return fail("Your video is larger than 50 MB. Try a shorter clip or a lower quality setting.");
+    const kind = sniffVideo(new Uint8Array(await videoFile.slice(0, 12).arrayBuffer()));
+    if (!kind) return fail("Your video is not an MP4, WebM or MOV file.");
+    video = { key: `listings/${shop.id}/video-${crypto.randomUUID()}.${kind.ext}`, type: kind.type, file: videoFile };
+  }
+
   let listingId = id;
   if (listingId) {
     await db.prepare("UPDATE listings SET title = ?, description = ?, category_id = ?, price_pence = ?, sale_price_pence = ?, postage_pence = ?, stock = ?, status = ? WHERE id = ?")
@@ -520,6 +553,15 @@ async function saveListing(c: Ctx, id: number | null) {
   for (const u of uploads) {
     await c.env.IMAGES.put(u.key, u.data, { httpMetadata: { contentType: u.type } });
     await db.prepare("INSERT INTO listing_images (listing_id, r2_key, position) VALUES (?, ?, ?)").bind(listingId, u.key, pos++).run();
+  }
+  const oldVideo: string | null = existing?.video_key ?? null;
+  if (video) {
+    await c.env.IMAGES.put(video.key, video.file, { httpMetadata: { contentType: video.type } });
+    await db.prepare("UPDATE listings SET video_key = ? WHERE id = ?").bind(video.key, listingId).run();
+    if (oldVideo) await c.env.IMAGES.delete(oldVideo);
+  } else if (one(f.remove_video) === "1" && oldVideo) {
+    await db.prepare("UPDATE listings SET video_key = NULL WHERE id = ?").bind(listingId).run();
+    await c.env.IMAGES.delete(oldVideo);
   }
   setFlash(c, "ok", id ? "Listing saved." : "Listing created.");
   return c.redirect(`/seller/listings/${listingId}`);

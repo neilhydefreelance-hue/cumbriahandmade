@@ -280,3 +280,9 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .case-action .form { margin-top: 12px; }
 .case-buttons { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.steps { padding-left: 1.3em; display: grid; gap: 10px; margin: 10px 0 14px; }
+.steps code, .muted code { font-size: .85em; background: #eef1f6; padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+
+/* ---------- Listing video ---------- */
+.item-video { width: 100%; margin-top: 12px; border-radius: var(--radius); background: #000; max-height: 520px; display: block; }
+.video-edit { width: 100%; max-width: 360px; border-radius: 8px; background: #000; display: block; margin-bottom: 6px; }

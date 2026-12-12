@@ -225,6 +225,40 @@ await admin.post(`/admin/shops/${shopId}`, { status: "approved", note: "" });
 r = await guest.get(`/item/${listingId}`);
 check("reinstating a shop restores its items", r.status === 200);
 
+// Listing video
+const fakeVideo = (head) => { const b = new Uint8Array(300); b.set(head); return b; };
+const MP4 = fakeVideo([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+const WEBM = fakeVideo([0x1a, 0x45, 0xdf, 0xa3]);
+const videoForm = (bytes, name, type, extra = {}) => {
+  const fd = form();
+  fd.delete("images");
+  if (bytes) fd.append("video", new File([bytes], name, { type }));
+  for (const [k, val] of Object.entries(extra)) fd.set(k, val);
+  return fd;
+};
+const videoKeyOf = (html) => html.match(new RegExp('<video class="item-video" src="/img/([^"]+)"'))?.[1];
+r = await seller.post("/seller/listings/" + listingId, videoForm(PNG, "notvideo.mp4", "video/mp4"));
+check("a file that is not a video is rejected", r.text.includes("not an MP4, WebM or MOV"));
+r = await seller.post("/seller/listings/" + listingId, videoForm(MP4, "making.mp4", "video/mp4"));
+check("seller can add a video to a listing", r.text.includes("Listing saved") && r.text.includes("Remove video"));
+r = await guest.get("/item/" + listingId);
+const videoKey = videoKeyOf(r.text);
+check("item page shows the video", !!videoKey && videoKey.endsWith(".mp4"));
+let vres = await fetch(BASE + "/img/" + videoKey);
+check("video is served as video", vres.status === 200 && vres.headers.get("content-type") === "video/mp4" && vres.headers.get("accept-ranges") === "bytes" && (await vres.arrayBuffer()).byteLength === 300);
+vres = await fetch(BASE + "/img/" + videoKey, { headers: { Range: "bytes=0-9" } });
+check("video can be fetched in pieces", vres.status === 206 && vres.headers.get("content-range") === "bytes 0-9/300" && (await vres.arrayBuffer()).byteLength === 10);
+vres = await fetch(BASE + "/img/" + videoKey, { headers: { Range: "bytes=100-" } });
+check("open-ended range works", vres.status === 206 && vres.headers.get("content-range") === "bytes 100-299/300" && (await vres.arrayBuffer()).byteLength === 200);
+check("media is allowed by the security policy", ((await fetch(BASE + "/item/" + listingId)).headers.get("content-security-policy") ?? "").includes("media-src 'self'"));
+r = await seller.post("/seller/listings/" + listingId, videoForm(WEBM, "making.webm", "video/webm"));
+const videoKey2 = videoKeyOf((await guest.get("/item/" + listingId)).text);
+check("a new video replaces the old one", !!videoKey2 && videoKey2.endsWith(".webm") && (await fetch(BASE + "/img/" + videoKey)).status === 404 && (r.text.match(/<video/g) ?? []).length === 1);
+r = await seller.post("/seller/listings/" + listingId, videoForm(null, "", "", { remove_video: "1" }));
+check("seller can remove the video", !videoKeyOf((await guest.get("/item/" + listingId)).text) && (await fetch(BASE + "/img/" + videoKey2)).status === 404);
+r = await guest.get("/item/" + listingId);
+check("photos are untouched by video changes", r.text.includes('class="main-img"') && r.text.includes("/img/" + imgKey));
+
 // Returns and disputes
 r = await buyer.get("/account/orders/" + orderId);
 check("order page offers to report a problem", r.text.includes("/account/orders/" + soId + "/problem"));
@@ -253,6 +287,8 @@ check("buyer can ask the site to step in", r.text.includes("Waiting for your dec
 r = await admin.post("/admin/cases/" + caseId + "/close", { decision: "refund", refund: "5.00", body: "A part refund is fair here." });
 r = await admin.get("/admin/cases");
 check("admin decision flags a refund to send", r.text.includes("Refunds to send (1)"));
+r = await admin.get("/admin/cases/" + caseId);
+check("admin sees how to send the refund in Stripe", r.text.includes("Refund to send: £5.00") && (r.text.includes("Open this payment in Stripe") || r.text.includes("in your Stripe dashboard")) && r.text.includes("Mark refund as sent"));
 r = await admin.post("/admin/cases/" + caseId + "/refunded");
 r = await buyer.get("/account/cases/" + caseId);
 check("buyer sees the decision and refund", r.text.includes("A part refund is fair here.") && r.text.includes("refund sent") && r.text.includes("£5.00") && r.text.includes("closed"));

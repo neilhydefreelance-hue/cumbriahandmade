@@ -22,6 +22,7 @@ app.use(
     contentSecurityPolicy: {
       defaultSrc: ["'self'"],
       imgSrc: ["'self'", "data:"],
+      mediaSrc: ["'self'"],
       styleSrc: ["'self'"],
       scriptSrc: ["'self'"],
       scriptSrcAttr: ["'unsafe-inline'"], // small inline onchange handlers on sort/quantity selects
