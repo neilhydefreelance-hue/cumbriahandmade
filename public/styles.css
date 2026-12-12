@@ -1,8 +1,8 @@
-/* Cumbria Handmade. Brand colours from the Maker's Stamp logo: lake blue (--green), heather (--accent). */
+/* Cumbria Handmade. Brand colours from the Maker's Stamp logo: deep purple (--green), heather (--accent). */
 :root {
-  --green: #1f3a5f;
-  --green-dark: #162b47;
-  --accent: #7b5a8e;
+  --green: #4b2e6e;
+  --green-dark: #36204f;
+  --accent: #8b5fa6;
   --cream: #f7f5f2;
   --paper: #ffffff;
   --ink: #23272a;
@@ -135,7 +135,7 @@ textarea { resize: vertical; }
 .ticks li { margin-bottom: .5em; }
 .review { border-top: 1px solid var(--line); padding: 12px 0; }
 .review p { margin: 4px 0 0; }
-.reply { margin: 10px 0 4px 18px; padding: 10px 14px; background: #eef1f6; border-left: 3px solid var(--green); border-radius: 0 8px 8px 0; }
+.reply { margin: 10px 0 4px 18px; padding: 10px 14px; background: #f2edf7; border-left: 3px solid var(--green); border-radius: 0 8px 8px 0; }
 .reply p { margin: 4px 0 0; white-space: pre-line; }
 
 /* Shops */
@@ -187,14 +187,14 @@ a.grow { text-decoration: none; color: var(--ink); }
 .table-wrap { overflow-x: auto; }
 .table { border-collapse: collapse; width: 100%; background: var(--paper); border: 1px solid var(--line); font-size: .93rem; }
 .table th, .table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.table th { background: #eef1f6; }
+.table th { background: #f2edf7; }
 .table td:first-child { font-family: Consolas, monospace; white-space: nowrap; }
 .flash ul { margin: 8px 0 0; padding-left: 1.2em; }
 
 /* Messages */
 .thread { display: grid; gap: 10px; margin: 16px 0 22px; }
 .msg { background: var(--paper); border: 1px solid var(--line); border-radius: 14px 14px 14px 2px; padding: 10px 14px; max-width: 78%; justify-self: start; }
-.msg.mine { background: #e6eaf2; border-color: #c9d2e2; border-radius: 14px 14px 2px 14px; justify-self: end; }
+.msg.mine { background: #eae2f2; border-color: #d4c7e3; border-radius: 14px 14px 2px 14px; justify-self: end; }
 .msg p { margin: 0 0 3px; white-space: pre-line; overflow-wrap: anywhere; }
 .review-form summary { cursor: pointer; color: var(--green); font-weight: 600; margin: 4px 0 10px; }
 .order-item { border-top: 1px solid var(--line); padding-bottom: 6px; }
@@ -224,7 +224,7 @@ a.grow { text-decoration: none; color: var(--ink); }
 /* ---------- Seller-designed shop pages ----------
    .shop-theme carries the seller's colours as --s-* variables (set inline on the shop page). */
 .avatar.logo { object-fit: cover; background: #fff; padding: 0; }
-.owner-bar { background: #eef1f6; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; margin: 0 0 14px; font-size: .93rem; }
+.owner-bar { background: #f2edf7; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; margin: 0 0 14px; font-size: .93rem; }
 .shop-theme { background: var(--s-bg); color: var(--s-text); border-radius: 16px; padding: 28px; --s-soft: color-mix(in srgb, var(--s-text) 68%, var(--s-bg)); --s-line: color-mix(in srgb, var(--s-text) 18%, var(--s-bg)); }
 .shop-theme h1, .shop-theme h2 { color: var(--s-text); }
 .shop-theme a { color: var(--s-accent); }
@@ -263,7 +263,7 @@ a.grow { text-decoration: none; color: var(--ink); }
 .wide-form { max-width: 760px; }
 .style-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 .style-option { border: 2px solid var(--line); border-radius: var(--radius); padding: 14px; display: grid; gap: 4px; cursor: pointer; position: relative; }
-.style-option:has(input:checked) { border-color: var(--green); background: #eef1f6; }
+.style-option:has(input:checked) { border-color: var(--green); background: #f2edf7; }
 .style-option input { position: absolute; top: 10px; right: 10px; }
 .style-sample { font-size: 2rem; line-height: 1; color: var(--green-dark); font-family: Georgia, serif; }
 input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; }
@@ -281,7 +281,7 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .case-buttons { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .steps { padding-left: 1.3em; display: grid; gap: 10px; margin: 10px 0 14px; }
-.steps code, .muted code { font-size: .85em; background: #eef1f6; padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.steps code, .muted code { font-size: .85em; background: #f2edf7; padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 
 /* ---------- Listing video ---------- */
 .item-video { width: 100%; margin-top: 12px; border-radius: var(--radius); background: #000; max-height: 520px; display: block; }
