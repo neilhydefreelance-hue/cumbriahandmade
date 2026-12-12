@@ -12,6 +12,11 @@ export type Env = {
   TRIAL_DAYS: string;
   DEMO_PAYMENTS?: string;
   ADMIN_EMAIL?: string;
+  /** Public address for privacy and data requests, shown on the privacy page. */
+  CONTACT_EMAIL?: string;
+  /** Legal name and postal address of the business, shown on the privacy page. */
+  BUSINESS_NAME?: string;
+  BUSINESS_ADDRESS?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   /** Stripe signs events from connected (seller) accounts with a separate secret. */

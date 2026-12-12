@@ -336,6 +336,11 @@ r = await seller.post("/seller/design", designForm({ reset_colours: "1", remove_
 r = await guest.get("/shop/" + shopSlug);
 check("colours reset and logo removal work", r.text.includes("shop-style-modern") && r.text.includes("--s-accent:#7b5a8e") && !r.text.includes("avatar logo") && (await fetch(BASE + "/img/" + logoKey)).status === 404);
 
+// Privacy and GDPR statement
+r = await guest.get("/help/privacy");
+check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));
+check("privacy statement is linked from the footer", (await guest.get("/")).text.includes('href="/help/privacy"'));
+
 // Events and stall bookings
 const evDate = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
 const evTitle = "Keswick Makers Market " + stamp;

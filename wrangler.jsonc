@@ -23,6 +23,10 @@
   "vars": {
     "SITE_NAME": "Cumbria Handmade",
     "MAIL_FROM": "no-reply@cumbriahandmade.co.uk",
+    // Shown on the privacy page (/help/privacy). Fill these in before taking real orders.
+    "CONTACT_EMAIL": "",
+    "BUSINESS_NAME": "",
+    "BUSINESS_ADDRESS": "",
     "SHOP_FEE_PENCE": "500",
     "TRIAL_DAYS": "90"
   }

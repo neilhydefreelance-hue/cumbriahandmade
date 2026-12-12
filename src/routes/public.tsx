@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { Env, Vars, Shop } from "../lib/util";
+import type { Ctx, Env, Vars, Shop } from "../lib/util";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../lib/util";
 import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
@@ -440,13 +440,85 @@ const HELP: Record<string, { title: string; body: any }> = {
     ),
   },
   terms: { title: "Terms of use", body: <p class="muted">Placeholder: terms of use to be supplied before launch.</p> },
-  privacy: { title: "Privacy policy", body: <p class="muted">Placeholder: privacy policy to be supplied before launch.</p> },
+  privacy: {
+    title: "Privacy and GDPR statement",
+    body: (c: Ctx) => {
+      const email = c.env.CONTACT_EMAIL?.trim();
+      const business = c.env.BUSINESS_NAME?.trim();
+      const address = c.env.BUSINESS_ADDRESS?.trim();
+      const contact = email ? <a href={`mailto:${email}`}>{email}</a> : <b>[contact email to be added]</b>;
+      return (
+        <>
+          <p class="muted">Last updated: 12 December 2026</p>
+          <p>This statement explains what personal information Cumbria Handmade collects, why we collect it, who we share it with and the rights you have over it under the UK General Data Protection Regulation (UK GDPR) and the Data Protection Act 2018.</p>
+          <h2>1. Who we are</h2>
+          <p>Cumbria Handmade is an online marketplace at cumbriahandmade.co.uk where independent makers in Cumbria sell their work, and where makers can book stalls at our events. {business ? <>It is run by {business}{address && <>, {address}</>}. </> : <b>[business name and address to be added] </b>}We are the “data controller” for the personal information described here.</p>
+          <p>For any question about your information, or to use your rights, contact us at {contact}.</p>
+          <p>Each maker runs their own shop. When you buy from a shop, the maker receives the details they need to send your order and becomes responsible for how they use those details themselves.</p>
+          <h2>2. The information we collect</h2>
+          <p><b>When you create an account:</b> your name, email address and password. Your password is stored in a scrambled (hashed) form that we cannot read.</p>
+          <p><b>When you buy:</b> your delivery address, what you ordered, what you paid and the payment reference. Card details are entered on our payment provider's pages and are never seen or stored by us.</p>
+          <p><b>When you use the site:</b> the items in your basket, your favourites, messages you exchange with makers, reviews you write, and anything you tell us when you report a problem or ask for a return.</p>
+          <p><b>When you open a shop:</b> your shop name, description and location, any logo, photos and videos, and your “meet the maker” name, story and photo, which are shown publicly. To be paid you set up an account with our payment provider, Stripe, which collects your identity and bank details directly; we do not see or store them.</p>
+          <p><b>When you book a stall at an event:</b> your business name, email address, phone number, what you will sell and any notes you add.</p>
+          <p><b>Technical information:</b> like most websites, our hosting provider records the internet (IP) address, browser type and pages requested, to keep the site running and secure.</p>
+          <p>We do not ask for, and ask you not to send us, sensitive information such as details of your health, beliefs or ethnicity.</p>
+          <h2>3. Why we use it, and our lawful basis</h2>
+          <p><b>To provide the service you asked for (performance of a contract):</b> running your account, taking payment, passing your order to the maker, sending order, booking and password emails, handling returns and disputes, paying makers, and running events you have booked.</p>
+          <p><b>To meet our legal obligations:</b> keeping records of sales and payments for tax and accounting, and responding to lawful requests from authorities.</p>
+          <p><b>For our legitimate interests:</b> keeping the site secure, preventing fraud and misuse, approving and moderating shops, resolving complaints, and improving how the site works. We make sure these interests are not outweighed by your rights.</p>
+          <p>We do not sell your information, we do not use it for advertising, and we do not make decisions about you by automated means alone. We send only emails needed for the service, such as order confirmations; we do not send marketing emails.</p>
+          <h2>4. Who we share it with</h2>
+          <p><b>Makers:</b> when you order, the maker receives your name, delivery address, what you ordered and any messages you send them, so they can make and post your items.</p>
+          <p><b>Stripe:</b> our payment provider, which processes card payments, shop memberships and payouts to makers. Stripe is responsible for the payment information it collects; see stripe.com/gb/privacy.</p>
+          <p><b>Cloudflare:</b> which hosts the website, stores its data and delivers our emails on our behalf.</p>
+          <p><b>Event venues:</b> for events, we may give the venue a list of stall holders and what they sell, and use business names in publicity.</p>
+          <p><b>Others where the law requires it:</b> such as HMRC, the police, courts or regulators, or professional advisers where needed to protect our legal rights.</p>
+          <p>Information you choose to publish, such as your shop page, your maker profile and reviews you write, can be seen by anyone. Reviews show your first name.</p>
+          <h2>5. Transfers outside the UK</h2>
+          <p>Stripe and Cloudflare operate internationally, so your information may be processed outside the UK. Where it is, it is protected by safeguards recognised under UK law, such as adequacy regulations or approved standard contractual clauses.</p>
+          <h2>6. How long we keep it</h2>
+          <p><b>Your account:</b> for as long as it is open. You can ask us to close it at any time.</p>
+          <p><b>Orders, payments, returns and stall bookings:</b> for six years after the end of the tax year they fall in, as tax law requires, even if your account is closed.</p>
+          <p><b>Messages and reviews:</b> for as long as the account or shop they relate to is open, or as long as needed to deal with a dispute.</p>
+          <p><b>Sign-in sessions:</b> up to 30 days. Password reset links expire shortly after they are sent.</p>
+          <p>When information is no longer needed we delete it or remove anything that identifies you.</p>
+          <h2>7. Cookies</h2>
+          <p>We use only cookies that are essential for the site to work, so we do not show a cookie banner. We use no advertising or tracking cookies.</p>
+          <ul>
+            <li><b>sid</b>: keeps you signed in. Lasts up to 30 days or until you sign out.</li>
+            <li><b>cart</b>: remembers your basket. Lasts up to 60 days.</li>
+            <li><b>flash</b>: shows a one-off message, such as “Saved”. Lasts up to one minute.</li>
+          </ul>
+          <p>When you pay or set up payouts you are taken to Stripe's own pages, where Stripe sets cookies it needs to process payments securely and prevent fraud.</p>
+          <h2>8. Keeping your information safe</h2>
+          <p>The site is served only over an encrypted connection, passwords are hashed, and access to personal information is limited to those who need it to run the service. No system can be guaranteed completely secure; if a breach is likely to put you at risk we will tell you and the Information Commissioner's Office as the law requires.</p>
+          <h2>9. Your rights</h2>
+          <p>Under data protection law you have the right to:</p>
+          <ul>
+            <li>ask for a copy of the information we hold about you;</li>
+            <li>ask us to correct information that is wrong or incomplete;</li>
+            <li>ask us to delete your information, where we have no legal reason to keep it;</li>
+            <li>ask us to restrict how we use it, or object to our using it for our legitimate interests;</li>
+            <li>ask for your information in a format you can take to another service.</li>
+          </ul>
+          <p>You can change your name and password yourself in your account, and your delivery address each time you check out. For anything else, contact us at {contact}. We will reply within one month and there is normally no charge. We may need to check your identity first.</p>
+          <h2>10. Complaints</h2>
+          <p>If you are unhappy with how we have handled your information, please tell us first so we can try to put it right. You also have the right to complain to the Information Commissioner's Office (ICO): ico.org.uk/make-a-complaint, or telephone 0303 123 1113.</p>
+          <h2>11. Children</h2>
+          <p>The site is intended for adults. We do not knowingly collect information from anyone under 18.</p>
+          <h2>12. Changes to this statement</h2>
+          <p>We may update this statement from time to time. The date at the top shows when it was last changed, and we will tell account holders by email about any significant change.</p>
+        </>
+      );
+    },
+  },
 };
 
 app.get("/help/:slug", (c) => {
   const h = HELP[c.req.param("slug")];
   if (!h) return c.notFound();
-  return page(c, h.title, <div class="prose narrow"><h1>{h.title}</h1>{h.body}</div>);
+  return page(c, h.title, <div class="prose narrow"><h1>{h.title}</h1>{typeof h.body === "function" ? h.body(c) : h.body}</div>);
 });
 
 export default app;
