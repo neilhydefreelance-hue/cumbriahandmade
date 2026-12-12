@@ -71,7 +71,7 @@ export async function markStallPaid(env: Env, bookingId: number, paymentRef: str
   });
   if (!res || !res.meta.changes) return false;
   const b = await env.DB.prepare(
-    `SELECT b.*, e.title, e.event_date, e.start_time, e.end_time, e.venue, st.name AS stall_name, u.email, u.name AS user_name
+    `SELECT b.*, e.title, e.event_date, e.start_time, e.end_time, e.venue, st.name AS stall_name, COALESCE(NULLIF(b.contact_email, ''), u.email) AS email, u.name AS user_name
      FROM stall_bookings b JOIN events e ON e.id = b.event_id JOIN event_stalls st ON st.id = b.stall_id JOIN users u ON u.id = b.user_id WHERE b.id = ?`
   ).bind(bookingId).first<any>();
   if (!b) return true;
@@ -187,6 +187,7 @@ app.get("/events/:id", async (c) => {
           {stalls.length > 0 && !open && e.status === "published" && <p class="muted">Stall booking has closed for this event.</p>}
           {stalls.length > 0 && open && e.booking_closes && <p class="muted">Booking closes on {shortDate(e.booking_closes)}.</p>}
           {stalls.length > 0 && open && !user && <p class="muted">You will be asked to sign in or create a free account to book.</p>}
+          {stalls.length > 0 && <p><a href="/help/stall-terms">Stall booking terms and conditions</a></p>}
         </aside>
       </div>
     </>
@@ -223,8 +224,13 @@ const BookForm = ({ e, stalls, v, error }: { e: any; stalls: any[]; v: Record<st
       </label>
       <Field label="Business or stall name" name="business_name" value={v.business_name} required maxlength={100} hint="Shown on the stall plan and to the organiser." />
       <Field label="What will you sell?" name="sells" value={v.sells} rows={3} required maxlength={600} hint="Everything must be made by you." />
+      <Field label="Email address" name="email" type="email" value={v.email} required maxlength={200} autocomplete="email" hint="Your booking confirmation and any updates about the event are sent here." />
       <Field label="Phone number" name="phone" type="tel" value={v.phone} required maxlength={30} autocomplete="tel" hint="For the organiser to reach you on the day." />
       <Field label="Anything the organiser should know? (optional)" name="notes" value={v.notes} rows={2} maxlength={600} hint="For example power, access needs or a gazebo." />
+      <label class="check">
+        <input type="checkbox" name="agree" value="1" required checked={v.agree === "1"} />
+        <span>I have read and agree to the <a href="/help/stall-terms" target="_blank" rel="noopener">stall booking terms and conditions</a>.</span>
+      </label>
       <button class="btn">Continue</button>
       <small class="muted">Your stall is held for {HOLD_MINUTES} minutes while you pay. One booking per account for each event.</small>
     </form>
@@ -237,7 +243,7 @@ app.get("/events/:id/book", async (c) => {
   const user = c.get("user")!;
   const mine = await c.env.DB.prepare("SELECT id FROM stall_bookings WHERE event_id = ? AND user_id = ? AND status IN ('pending', 'paid')").bind(ctx.e.id, user.id).first<{ id: number }>();
   if (mine) return c.redirect(`/events/booking/${mine.id}`);
-  return page(c, "Book a stall", <BookForm e={ctx.e} stalls={ctx.stalls} v={{ stall: c.req.query("stall") ?? "", business_name: c.get("shop")?.name ?? "" }} />);
+  return page(c, "Book a stall", <BookForm e={ctx.e} stalls={ctx.stalls} v={{ stall: c.req.query("stall") ?? "", business_name: c.get("shop")?.name ?? "", email: user.email }} />);
 });
 
 /** Send the stall holder to pay, or confirm straight away for free stalls and in demo mode. */
@@ -278,21 +284,23 @@ app.post("/events/:id/book", async (c) => {
   const { e, stalls } = ctx;
   const user = c.get("user")!;
   const f = await c.req.parseBody();
-  const v = { stall: str(f.stall, 12), business_name: str(f.business_name, 100), sells: str(f.sells, 600), phone: str(f.phone, 30), notes: str(f.notes, 600) };
+  const v = { stall: str(f.stall, 12), business_name: str(f.business_name, 100), sells: str(f.sells, 600), email: str(f.email, 200).toLowerCase(), phone: str(f.phone, 30), notes: str(f.notes, 600), agree: f.agree === "1" ? "1" : "" };
   const fail = (error: string) => page(c, "Book a stall", <BookForm e={e} stalls={stalls} v={v} error={error} />, { status: 400 });
   const stall = stalls.find((st) => String(st.id) === v.stall);
   if (!stall) return fail("Please choose a stall.");
   if (!v.business_name) return fail("Please enter your business or stall name.");
   if (v.sells.length < 5) return fail("Please tell us what you will sell.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) return fail("Please enter a valid email address.");
   if (!/^[0-9+() -]{7,30}$/.test(v.phone)) return fail("Please enter a phone number.");
+  if (!v.agree) return fail("Please tick the box to agree to the stall booking terms and conditions.");
   let bookingId: number;
   try {
     // The stall is only taken if one is still free at the moment of booking.
     const res = await c.env.DB.prepare(
-      `INSERT INTO stall_bookings (event_id, stall_id, user_id, business_name, sells, phone, notes, price_pence)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+      `INSERT INTO stall_bookings (event_id, stall_id, user_id, business_name, sells, phone, notes, price_pence, contact_email)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
        WHERE (SELECT COUNT(*) FROM stall_bookings WHERE stall_id = ?2 AND status IN ('pending', 'paid')) < (SELECT quantity FROM event_stalls WHERE id = ?2)`
-    ).bind(e.id, stall.id, user.id, v.business_name, v.sells, v.phone, v.notes, stall.price_pence).run();
+    ).bind(e.id, stall.id, user.id, v.business_name, v.sells, v.phone, v.notes, stall.price_pence, v.email).run();
     if (!res.meta.changes) return fail(`Sorry, “${stall.name}” has just been fully booked. Please choose another stall.`);
     bookingId = res.meta.last_row_id as number;
   } catch {
@@ -302,7 +310,7 @@ app.post("/events/:id/book", async (c) => {
   return startPayment(c, { id: bookingId, price_pence: stall.price_pence, event_title: e.title, stall_name: stall.name });
 });
 
-const BOOKING_SQL = `SELECT b.*, e.title, e.event_date, e.start_time, e.end_time, e.venue, e.address, e.status AS event_status, st.name AS stall_name, u.name AS user_name, u.email
+const BOOKING_SQL = `SELECT b.*, e.title, e.event_date, e.start_time, e.end_time, e.venue, e.address, e.status AS event_status, st.name AS stall_name, u.name AS user_name, COALESCE(NULLIF(b.contact_email, ''), u.email) AS email
   FROM stall_bookings b JOIN events e ON e.id = b.event_id JOIN event_stalls st ON st.id = b.stall_id JOIN users u ON u.id = b.user_id`;
 
 async function loadBooking(c: Ctx) {
@@ -343,6 +351,7 @@ app.get("/events/booking/:id", async (c) => {
         <p>{b.venue}{b.address && <><br /><span class="muted">{b.address}</span></>}</p>
         <p><b>{b.stall_name}</b> · {b.price_pence ? gbp(b.price_pence) : "Free"} · for {b.business_name}</p>
         <p class="muted">Selling: {b.sells}</p>
+        <p class="muted">Contact: {b.email} · {b.phone}</p>
         {b.notes && <p class="muted">Your note: {b.notes}</p>}
       </div>
       {b.status === "pending" && (
@@ -579,7 +588,7 @@ async function saveEvent(c: Ctx, id: number | null) {
 
   // Cancelling the event flags every paid stall for a refund and tells the stall holders.
   if (v.status === "cancelled" && existing && existing.status !== "cancelled") {
-    const { results: affected } = await db.prepare("SELECT b.id, b.price_pence, u.email, u.name FROM stall_bookings b JOIN users u ON u.id = b.user_id WHERE b.event_id = ? AND b.status = 'paid'").bind(eventId).all<any>();
+    const { results: affected } = await db.prepare("SELECT b.id, b.price_pence, COALESCE(NULLIF(b.contact_email, ''), u.email) AS email, u.name FROM stall_bookings b JOIN users u ON u.id = b.user_id WHERE b.event_id = ? AND b.status = 'paid'").bind(eventId).all<any>();
     await db.batch([
       db.prepare("UPDATE stall_bookings SET refund_status = 'due' WHERE event_id = ? AND status = 'paid' AND price_pence > 0 AND refund_status = ''").bind(eventId),
       db.prepare("UPDATE stall_bookings SET status = 'cancelled', cancelled_at = datetime('now') WHERE event_id = ? AND status IN ('pending', 'paid')").bind(eventId),
@@ -607,7 +616,7 @@ async function saveEvent(c: Ctx, id: number | null) {
 app.post("/admin/events", (c) => saveEvent(c, null));
 app.post("/admin/events/:id", (c) => saveEvent(c, int(c.req.param("id"))));
 
-const ADMIN_BOOKINGS_SQL = `SELECT b.*, st.name AS stall_name, u.name AS user_name, u.email, (SELECT s.name FROM shops s WHERE s.user_id = b.user_id) AS shop_name
+const ADMIN_BOOKINGS_SQL = `SELECT b.*, st.name AS stall_name, u.name AS user_name, COALESCE(NULLIF(b.contact_email, ''), u.email) AS email, (SELECT s.name FROM shops s WHERE s.user_id = b.user_id) AS shop_name
   FROM stall_bookings b JOIN event_stalls st ON st.id = b.stall_id JOIN users u ON u.id = b.user_id
   WHERE b.event_id = ? AND (b.status != 'cancelled' OR b.paid_at IS NOT NULL) ORDER BY b.refund_status != 'due', b.status = 'cancelled', b.id`;
 

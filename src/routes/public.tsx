@@ -398,6 +398,47 @@ const HELP: Record<string, { title: string; body: any }> = {
       </>
     ),
   },
+  "stall-terms": {
+    title: "Stall booking terms and conditions",
+    body: (
+      <>
+        <p>These terms apply when you book a stall at an event listed on Cumbria Handmade. By booking a stall you agree to them. “We” and “us” means Cumbria Handmade, the organiser of the event; “you” means the person or business booking the stall.</p>
+        <h2>1. Booking and payment</h2>
+        <p>You need a Cumbria Handmade account to book. Each account can book one stall at each event.</p>
+        <p>The stall fee shown on the event page is payable in full by card when you book. A stall is held for 30 minutes while you pay; if payment is not completed in that time the stall is released and may be booked by someone else.</p>
+        <p>Your booking is confirmed only when you receive our confirmation email with a booking reference. The contact details you give must be correct, as we use them to send you information about the event.</p>
+        <h2>2. What you may sell</h2>
+        <p>Everything on your stall must be made by you. Bought-in or mass-produced goods may not be sold. You must tell us accurately what you will sell when you book, and sell only those kinds of goods on the day.</p>
+        <p>Your goods must be safe, lawful and correctly labelled. If you sell food, drink, cosmetics, candles, toys or other regulated goods, you are responsible for meeting the rules that apply to them, including registration with your local council where it is required.</p>
+        <p>We may refuse or cancel a booking if the goods do not fit the event or do not meet these terms.</p>
+        <h2>3. Insurance</h2>
+        <p>You must hold your own public liability insurance, and product liability insurance where it is relevant to what you sell, for the day of the event. We may ask to see proof before or at the event.</p>
+        <h2>4. If you cancel</h2>
+        <p>To cancel, contact us and quote your booking reference.</p>
+        <p>If you cancel 14 days or more before the event, we will refund your stall fee in full. If you cancel less than 14 days before the event, or do not attend, the stall fee is not refundable.</p>
+        <p>A booking is for you and cannot be passed to, or shared with, someone else without our agreement.</p>
+        <h2>5. If we cancel or change the event</h2>
+        <p>If we cancel the event, we will tell you by email and refund your stall fee in full. This refund is the limit of what we owe you; we are not responsible for travel, accommodation, stock or other costs you have paid.</p>
+        <p>We may need to change the times, layout or venue of an event. If a change is significant and you can no longer attend, you may cancel for a full refund.</p>
+        <p>If we cancel your booking because you have broken these terms, the stall fee is not refundable.</p>
+        <h2>6. Refunds</h2>
+        <p>Refunds are made to the card you paid with and usually take 5 to 10 days to appear.</p>
+        <h2>7. On the day</h2>
+        <p>Set up and pack away within the times we give you, and keep your stall staffed while the event is open. Stalls are allocated by us.</p>
+        <p>You are given the space, and any table or equipment, described for your stall on the event page. Anything else you need, you bring yourself. Keep within your space, keep walkways clear, and leave your pitch clean and tidy.</p>
+        <p>Any gazebo, display or electrical equipment you bring must be safe and suitable; gazebos must be weighted outdoors. Follow the instructions of the organiser and the venue, including those on health and safety.</p>
+        <p>We may ask a stall holder to leave, without a refund, for unsafe, unlawful or abusive behaviour.</p>
+        <h2>8. Your responsibility and ours</h2>
+        <p>You are responsible for your stall, your stock, your equipment and the people helping you, and for any loss, damage or injury they cause. Your goods and belongings are at the event at your own risk.</p>
+        <p>We do not promise any number of visitors or level of sales. Our total liability to you in connection with a booking is limited to the stall fee you paid. Nothing in these terms limits liability for death or personal injury caused by negligence, for fraud, or for anything else that cannot be limited by law.</p>
+        <h2>9. Your details</h2>
+        <p>We use the details you give when booking to run the event and to contact you about it. We may share your business name and what you sell in publicity for the event and with the venue. See our <a href="/help/privacy">privacy policy</a>.</p>
+        <h2>10. General</h2>
+        <p>Photographs may be taken at events and used to promote Cumbria Handmade. These terms are governed by the law of England and Wales.</p>
+        <p class="muted">Questions about a booking? <a href="/help/about">Contact us</a> and quote your booking reference.</p>
+      </>
+    ),
+  },
   terms: { title: "Terms of use", body: <p class="muted">Placeholder: terms of use to be supplied before launch.</p> },
   privacy: { title: "Privacy policy", body: <p class="muted">Placeholder: privacy policy to be supplied before launch.</p> },
 };
