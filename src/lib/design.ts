@@ -4,7 +4,7 @@ import type { Shop } from "./util";
 export const SHOP_STYLES = {
   classic: { name: "Classic", blurb: "Serif headings and soft corners. Calm and traditional." },
   modern: { name: "Modern", blurb: "Clean sans-serif, square edges, bold headings." },
-  rustic: { name: "Rustic", blurb: "Hand-lettered headings and stitched borders." },
+  rustic: { name: "Rustic", blurb: "Hand-lettered headings and bold, simple borders." },
   playful: { name: "Playful", blurb: "Rounded shapes and a friendly, chunky feel." },
 } as const;
 export type ShopStyle = keyof typeof SHOP_STYLES;

@@ -250,8 +250,8 @@ a.grow { text-decoration: none; color: var(--ink); }
 .shop-style-modern .btn { border-radius: 0; }
 .shop-style-modern .avatar, .shop-style-modern .maker-photo { border-radius: 0; }
 .shop-style-rustic h1, .shop-style-rustic h2, .shop-style-rustic .style-sample { font-family: "Ink Free", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive; font-weight: 700; }
-.shop-style-rustic.shop-theme { border: 2px dashed var(--s-line); }
-.shop-style-rustic .card, .shop-style-rustic .maker { border: 2px dashed color-mix(in srgb, var(--s-accent) 55%, var(--s-bg)); border-radius: 6px; }
+.shop-style-rustic.shop-theme { border: 2px solid var(--s-line); }
+.shop-style-rustic .card, .shop-style-rustic .maker { border: 2px solid color-mix(in srgb, var(--s-accent) 55%, var(--s-bg)); border-radius: 6px; }
 .shop-style-rustic .btn { border-radius: 6px; }
 .shop-style-playful h1, .shop-style-playful h2, .shop-style-playful .style-sample { font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; font-weight: 800; }
 .shop-style-playful.shop-theme { border-radius: 32px; }
