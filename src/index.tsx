@@ -15,6 +15,7 @@ import admin from "./routes/admin";
 import design from "./routes/design";
 import cases from "./routes/cases";
 import events from "./routes/events";
+import oauth from "./routes/oauth";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -36,6 +37,8 @@ app.use(
 
 // Webhooks are authenticated by signature, not cookies, so they sit before CSRF and session loading.
 app.route("/", webhooks);
+// Social sign-in: Apple replies with a cross-site POST, which the CSRF check would refuse. A one-time state value guards it instead.
+app.route("/", oauth);
 
 app.use(csrf());
 app.use(loadContext);

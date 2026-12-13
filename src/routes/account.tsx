@@ -212,8 +212,10 @@ app.get("/account/favourites", async (c) => {
   );
 });
 
-app.get("/account/profile", (c) => {
+app.get("/account/profile", async (c) => {
   const user = c.get("user")!;
+  // Accounts opened with Google, Facebook or Apple have no password until one is set here.
+  const hasPassword = !!(await c.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>())?.password_hash;
   return shell(
     c,
     "Profile",
@@ -227,10 +229,11 @@ app.get("/account/profile", (c) => {
         <button class="btn">Save</button>
       </form>
       <form method="post" action="/account/password" class="form panel">
-        <h2>Change password</h2>
-        <Field label="Current password" name="current" type="password" required autocomplete="current-password" />
+        <h2>{hasPassword ? "Change password" : "Set a password"}</h2>
+        {!hasPassword && <p class="muted">You signed up with Google, Facebook or Apple, so you have no password here. Set one if you would also like to sign in with your email address.</p>}
+        {hasPassword && <Field label="Current password" name="current" type="password" required autocomplete="current-password" />}
         <Field label="New password" name="password" type="password" required autocomplete="new-password" hint="At least 10 characters." />
-        <button class="btn">Change password</button>
+        <button class="btn">{hasPassword ? "Change password" : "Set password"}</button>
       </form>
     </>
   );
@@ -249,11 +252,11 @@ app.post("/account/password", async (c) => {
   const user = c.get("user")!;
   const row = await c.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
   const next = typeof f.password === "string" ? f.password : "";
-  if (!row || !(await verifyPassword(typeof f.current === "string" ? f.current : "", row.password_hash))) setFlash(c, "err", "Your current password is not correct.");
+  if (!row || (row.password_hash && !(await verifyPassword(typeof f.current === "string" ? f.current : "", row.password_hash)))) setFlash(c, "err", "Your current password is not correct.");
   else if (next.length < 10 || next.length > 200) setFlash(c, "err", "Your new password must be at least 10 characters.");
   else {
     await c.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(next), user.id).run();
-    setFlash(c, "ok", "Password changed.");
+    setFlash(c, "ok", row.password_hash ? "Password changed." : "Password set.");
   }
   return c.redirect("/account/profile");
 });

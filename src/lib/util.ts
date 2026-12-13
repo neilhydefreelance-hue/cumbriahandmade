@@ -17,6 +17,15 @@ export type Env = {
   /** Legal name and postal address of the business, shown on the privacy page. */
   BUSINESS_NAME?: string;
   BUSINESS_ADDRESS?: string;
+  /** Sign in with Google / Facebook / Apple. Each is offered only when its values are set (as secrets). */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  FACEBOOK_APP_ID?: string;
+  FACEBOOK_APP_SECRET?: string;
+  APPLE_CLIENT_ID?: string; // the Services ID
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_PRIVATE_KEY?: string; // contents of the .p8 key file
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   /** Stripe signs events from connected (seller) accounts with a separate secret. */

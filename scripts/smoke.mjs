@@ -463,6 +463,24 @@ check("shop front shows the banner", !!bannerKey && (await fetch(BASE + "/img/" 
 r = await seller.post("/seller/design", designForm({ remove_banner: "1" }));
 check("seller can remove the banner", !(await guest.get("/shop/" + shopSlug)).text.includes('class="shop-banner"') && (await fetch(BASE + "/img/" + bannerKey)).status === 404);
 
+// Sign in with Google, Facebook or Apple (only what can be checked without the real services)
+r = await guest.get("/login");
+const googleOn = r.text.includes('href="/auth/google?next=');
+check("providers that are not set up show no button and no route", !r.text.includes("/auth/apple") && (await guest.get("/auth/apple")).status === 404 && (await guest.get("/auth/nonsense")).status === 404);
+if (googleOn) {
+  const start = await fetch(BASE + "/auth/google?next=%2Faccount", { redirect: "manual" });
+  const loc = new URL(start.headers.get("location"));
+  const oauthCookie = (start.headers.get("set-cookie") ?? "").split(";")[0];
+  check("Google button sends the visitor to Google with a state value", loc.origin === "https://accounts.google.com" && loc.searchParams.get("redirect_uri").endsWith("/auth/google/callback") && loc.searchParams.get("scope").includes("email") && loc.searchParams.get("state").length >= 16 && oauthCookie.startsWith("oauth="));
+  check("register page offers Google too", (await guest.get("/register")).text.includes("Continue with Google"));
+  let back = await fetch(BASE + "/auth/google/callback?code=abc&state=" + loc.searchParams.get("state"), { redirect: "manual" });
+  check("a reply without the matching cookie is refused", back.status === 303 && back.headers.get("location").startsWith("/login") && !(back.headers.get("set-cookie") ?? "").includes("sid="));
+  back = await fetch(BASE + "/auth/google/callback?code=abc&state=wrong", { redirect: "manual", headers: { Cookie: oauthCookie } });
+  check("a reply with the wrong state is refused", back.status === 303 && back.headers.get("location").startsWith("/login") && !(back.headers.get("set-cookie") ?? "").includes("sid="));
+  back = await fetch(BASE + "/auth/google/callback?error=access_denied&state=" + loc.searchParams.get("state"), { redirect: "manual", headers: { Cookie: oauthCookie } });
+  check("cancelling at Google returns to sign in without an account", back.status === 303 && back.headers.get("location") === "/login?next=%2Faccount" && !(back.headers.get("set-cookie") ?? "").includes("sid="));
+} else console.log("SKIP  Google sign-in redirect checks (no GOOGLE_CLIENT_ID in .dev.vars)");
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));

@@ -4,10 +4,11 @@ import { safeNext, setFlash, str } from "../lib/util";
 import { createSession, destroySession, hashPassword, randomToken, sha256Hex, verifyPassword } from "../lib/auth";
 import { sendMail } from "../lib/mail";
 import { Field, page } from "../views/layout";
+import { socialProviders } from "./oauth";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
-const AuthPage = (p: { mode: "login" | "register"; next: string; error?: string; email?: string; name?: string; seller?: boolean }) => (
+const AuthPage = (p: { social: { key: string; name: string }[]; mode: "login" | "register"; next: string; error?: string; email?: string; name?: string; seller?: boolean }) => (
   <div class="auth">
     <h1>{p.mode === "login" ? "Sign in" : p.seller ? "Create your seller account" : "Create an account"}</h1>
     {p.seller && <p class="muted">First create your account, then tell us about your shop.</p>}
@@ -26,6 +27,15 @@ const AuthPage = (p: { mode: "login" | "register"; next: string; error?: string;
       />
       <button class="btn">{p.mode === "login" ? "Sign in" : "Create account"}</button>
     </form>
+    {p.social.length > 0 && (
+      <div class="social-signin">
+        <p class="or"><span>or</span></p>
+        {p.social.map((s) => (
+          <a class={`btn ghost block social-btn social-${s.key}`} href={`/auth/${s.key}?next=${encodeURIComponent(p.next)}`}>Continue with {s.name}</a>
+        ))}
+        {p.mode === "register" && <small class="muted">We receive your name and email address from them, nothing else.</small>}
+      </div>
+    )}
     {p.mode === "login" && <p><a href="/forgot-password">Forgotten your password?</a></p>}
     {p.mode === "login" ? (
       <p>
@@ -42,13 +52,13 @@ const AuthPage = (p: { mode: "login" | "register"; next: string; error?: string;
 app.get("/login", (c) => {
   const next = safeNext(c.req.query("next"));
   if (c.get("user")) return c.redirect(next);
-  return page(c, "Sign in", <AuthPage mode="login" next={next} />);
+  return page(c, "Sign in", <AuthPage social={socialProviders(c.env)} mode="login" next={next} />);
 });
 
 app.get("/register", (c) => {
   const next = safeNext(c.req.query("next"));
   if (c.get("user")) return c.redirect(next);
-  return page(c, "Create an account", <AuthPage mode="register" next={next} seller={next.startsWith("/sell")} />);
+  return page(c, "Create an account", <AuthPage social={socialProviders(c.env)} mode="register" next={next} seller={next.startsWith("/sell")} />);
 });
 
 app.post("/register", async (c) => {
@@ -57,7 +67,7 @@ app.post("/register", async (c) => {
   const name = str(f.name, 80);
   const email = str(f.email, 200).toLowerCase();
   const password = typeof f.password === "string" ? f.password : "";
-  const fail = (error: string) => page(c, "Create an account", <AuthPage mode="register" next={next} error={error} email={email} name={name} seller={next.startsWith("/sell")} />, { status: 400 });
+  const fail = (error: string) => page(c, "Create an account", <AuthPage social={socialProviders(c.env)} mode="register" next={next} error={error} email={email} name={name} seller={next.startsWith("/sell")} />, { status: 400 });
   if (!name) return fail("Please enter your name.");
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Please enter a valid email address.");
   if (password.length < 10 || password.length > 200) return fail("Your password must be at least 10 characters.");
@@ -80,7 +90,7 @@ app.post("/login", async (c) => {
   const user = await c.env.DB.prepare("SELECT id, password_hash FROM users WHERE email = ?").bind(email).first<{ id: number; password_hash: string }>();
   // Hash even when the account does not exist, so response time does not reveal which emails are registered.
   const ok = user ? await verifyPassword(password, user.password_hash) : (await hashPassword(password), false);
-  if (!user || !ok) return page(c, "Sign in", <AuthPage mode="login" next={next} error="That email and password do not match." email={email} />, { status: 400 });
+  if (!user || !ok) return page(c, "Sign in", <AuthPage social={socialProviders(c.env)} mode="login" next={next} error="That email and password do not match." email={email} />, { status: 400 });
   await createSession(c, user.id);
   return c.redirect(next);
 });

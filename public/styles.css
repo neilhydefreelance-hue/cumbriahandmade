@@ -338,3 +338,9 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .shop-banner { display: block; width: 100%; height: auto; aspect-ratio: 4 / 1; object-fit: cover; border-radius: var(--radius); margin-bottom: 20px; }
 .banner-preview { width: 100%; max-width: 480px; aspect-ratio: 4 / 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
 @media (max-width: 600px) { .shop-banner { aspect-ratio: 3 / 1; } }
+
+/* ---------- Sign in with Google, Facebook or Apple ---------- */
+.social-signin { display: grid; gap: 10px; margin: 18px 0; }
+.social-signin .or { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: .9rem; }
+.social-signin .or::before, .social-signin .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.social-btn { text-align: center; }
