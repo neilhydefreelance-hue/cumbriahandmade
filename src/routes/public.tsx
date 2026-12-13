@@ -5,6 +5,7 @@ import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../
 import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
 import { PLANS } from "../lib/plans";
+import { appearanceDates, upcomingAppearances } from "./appearances";
 import { cleanTags, listTags, shopSocials } from "../lib/social";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -331,6 +332,7 @@ app.get("/shop/:slug", async (c) => {
     ).bind(shop.id).all<any>(),
   ]);
   const theme = shopTheme(shop);
+  const appearances = await upcomingAppearances(c.env.DB, shop.id, 8);
   const me = c.get("user");
   const favShop = me ? await c.env.DB.prepare("SELECT 1 AS x FROM shop_favourites WHERE user_id = ? AND shop_id = ?").bind(me.id, shop.id).first() : null;
   const socials = shopSocials(shop.social_json);
@@ -379,6 +381,23 @@ app.get("/shop/:slug", async (c) => {
       )}
       <h2>Items</h2>
       <Grid items={items.results} empty="This shop has no items listed yet." />
+      {appearances.length > 0 && (
+        <section class="find-us">
+          <h2>Find us at</h2>
+          <p class="muted">Come and see {shop.name}'s work in person.</p>
+          <ul class="appearances">
+            {appearances.map((a) => (
+              <li>
+                <b>{a.name}</b>
+                <span>{appearanceDates(a)}{a.times && <> · {a.times}</>}</span>
+                <span class="muted">{a.venue}</span>
+                {a.note && <span>{a.note}</span>}
+                {a.url && <a href={a.url} rel="nofollow noopener" target="_blank">Event details</a>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section class="delivery-info">
         <h2>Postage and delivery</h2>
         {shop.dispatch_days && <p><b>Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</b> of your order.</p>}

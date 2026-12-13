@@ -110,6 +110,7 @@ export async function sellerShell(c: Ctx, title: string, active: string, body: C
     ["/seller/reviews", waiting?.n ? `Reviews (${waiting.n})` : "Reviews"],
     ["/seller/cases", cases?.n ? `Returns & disputes (${cases.n})` : "Returns & disputes"],
     ["/seller/discounts", "Discount codes"],
+    ["/seller/events", "Your events"],
     ["/messages", unread ? `Messages (${unread})` : "Messages"],
     ["/seller/design", "Shop design"],
     ["/seller/membership", "Membership"],

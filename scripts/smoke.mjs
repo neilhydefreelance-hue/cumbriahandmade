@@ -510,6 +510,35 @@ check("unlimited plan has no listing limit", r.text.includes("You are now on the
 check("only the shop owner can change its plan", (await buyer.post("/seller/membership/change", { plan: "starter" })).path !== "/seller/membership" && (await seller.get("/seller/membership")).text.includes("Unlimited</b> plan"));
 check("admin sees each shop's plan", (await admin.get("/admin")).text.includes("(unlimited)"));
 
+// Makers' own events
+const dayFrom = (n) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+const fair = (over = {}) => ({ name: "Fellside Fair " + stamp, venue: "Village Hall, Caldbeck", starts_on: dayFrom(20), ends_on: "", times: "10am to 4pm", url: "https://example.org/fair", note: "Stall 12 " + stamp, ...over });
+check("your events page needs a signed-in seller", (await guest.get("/seller/events")).path.startsWith("/login"));
+r = await seller.get("/seller/events");
+check("seller sees the events page in the menu", r.status === 200 && r.text.includes("Your events") && r.text.includes("Add an event"));
+r = await seller.post("/seller/events", fair({ name: "" }));
+check("an event needs a name", r.text.includes("Please give the event"));
+r = await seller.post("/seller/events", fair({ starts_on: dayFrom(-3) }));
+check("a past date is refused", r.text.includes("already passed"));
+r = await seller.post("/seller/events", fair({ ends_on: dayFrom(18) }));
+check("last day cannot be before the first", r.text.includes("cannot be before"));
+r = await seller.post("/seller/events", fair({ url: "javascript:alert(1)" }));
+check("only web addresses are accepted as the event page", r.text.includes("full address starting with https://") && !(await seller.get("/seller/events")).text.includes("Change</a>"));
+r = await seller.post("/seller/events", fair({ ends_on: dayFrom(21) }));
+const fairId = r.text.match(/\/seller\/events\/(\d+)"/)?.[1];
+check("seller adds an event", r.path === "/seller/events" && r.text.includes("Event added") && r.text.includes("Fellside Fair " + stamp) && !!fairId);
+r = await guest.get("/shop/" + shopSlug);
+check("shop front shows where to find the maker", r.text.includes("Find us at") && r.text.includes("Fellside Fair " + stamp) && r.text.includes("Village Hall, Caldbeck") && r.text.includes("10am to 4pm") && r.text.includes("Stall 12 " + stamp) && r.text.includes('href="https://example.org/fair"') && r.text.includes(" to "));
+r = await guest.get("/events");
+check("events page lists makers' own events with the shop", r.text.includes("Meet our makers elsewhere") && r.text.includes("Fellside Fair " + stamp) && r.text.includes('href="/shop/' + shopSlug + '"') && r.text.includes("not run by"));
+r = await seller.post("/seller/events/" + fairId, fair({ name: "Fellside Winter Fair " + stamp }));
+check("seller changes an event", r.text.includes("Event saved") && (await guest.get("/shop/" + shopSlug)).text.includes("Fellside Winter Fair " + stamp));
+r = await buyer.post("/seller/events/" + fairId + "/delete");
+check("someone else cannot remove it", (await guest.get("/shop/" + shopSlug)).text.includes("Fellside Winter Fair " + stamp));
+r = await seller.post("/seller/events/" + fairId + "/delete");
+check("seller removes an event", r.text.includes("Event removed") && !(await guest.get("/shop/" + shopSlug)).text.includes("Find us at") && !(await guest.get("/events")).text.includes("Fellside Winter Fair " + stamp));
+await seller.post("/seller/events", fair());
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));

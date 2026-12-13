@@ -9,6 +9,8 @@ import { Field, page } from "../views/layout";
 import { accountShell } from "./account";
 import { adminShell } from "./admin";
 import { sniffImage } from "./seller";
+import { SHOP_LIVE_SQL } from "../lib/util";
+import { appearanceDates, todayUK } from "./appearances";
 
 /**
  * Events: the admin lists craft fairs and markets with one or more kinds of stall;
@@ -112,6 +114,10 @@ app.get("/events", async (c) => {
        (SELECT COUNT(*) FROM stall_bookings b WHERE b.event_id = e.id AND b.status = 'paid') AS booked
      FROM events e WHERE e.status IN ('published', 'cancelled') AND e.event_date >= ? ORDER BY e.event_date, e.id LIMIT 100`
   ).bind(today()).all<any>();
+  const { results: makers } = await c.env.DB.prepare(
+    `SELECT a.*, s.name AS shop_name, s.slug AS shop_slug FROM shop_appearances a JOIN shops s ON s.id = a.shop_id
+     WHERE a.ends_on >= ? AND ${SHOP_LIVE_SQL} ORDER BY a.starts_on, a.id LIMIT 60`
+  ).bind(todayUK()).all<any>();
   return page(c, "Events",
     <>
       <h1>Events</h1>
@@ -135,6 +141,22 @@ app.get("/events", async (c) => {
           </a>
         ))}
       </div>
+      {makers.length > 0 && (
+        <section class="find-us">
+          <h2>Meet our makers elsewhere</h2>
+          <p class="muted">Other fairs and markets where our makers will have a stall. These are not run by {c.env.SITE_NAME}, so please check with the organiser before you travel.</p>
+          <ul class="appearances">
+            {makers.map((a) => (
+              <li>
+                <b>{a.name}</b>
+                <span>{appearanceDates(a)}{a.times && <> · {a.times}</>}</span>
+                <span class="muted">{a.venue}</span>
+                <span>With <a href={`/shop/${a.shop_slug}`}>{a.shop_name}</a>{a.url && <> · <a href={a.url} rel="nofollow noopener" target="_blank">Event details</a></>}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 });

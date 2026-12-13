@@ -352,3 +352,8 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .plan h2 { margin: 0; }
 .plan p { margin: 0; }
 .plan-price b { font-size: 1.6rem; font-family: Georgia, serif; color: var(--green-dark); }
+
+/* ---------- Makers' own events ---------- */
+.find-us { margin-top: 32px; }
+.appearances { list-style: none; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.appearances li { background: var(--paper); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 3px; align-content: start; }
