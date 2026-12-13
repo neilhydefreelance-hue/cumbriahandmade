@@ -637,6 +637,21 @@ check("percent signs and underscores are searched literally", !(await find("%"))
 check("browsing without a search shows no makers section", !(await guest.get("/search")).text.includes("<h2>Makers</h2>") && (await guest.get("/search")).text.includes("/item/"));
 check("category and tag pages still work", (await guest.get("/c/ceramics")).status === 200 && (await guest.get("/search?tag=tag" + stamp + "&q=teapot")).text.includes("Tagged teapot " + stamp));
 
+// Sorting search results
+const order = (html, ...titles) => { const at = titles.map((t) => html.indexOf(t)); return at.every((p, i) => p >= 0 && (i === 0 || p > at[i - 1])); };
+const sorted = async (q, sort) => (await guest.get("/search?q=" + encodeURIComponent(q) + (sort ? "&sort=" + sort : ""))).text;
+r = { text: await sorted(stamp, "") };
+check("search offers every sort choice and starts on best match", ["Best match", "Newest", "Price: low to high", "Price: high to low", "Top rated", "Best selling"].every((t) => r.text.includes(">" + t + "</option>")) && /<option value="best" selected/.test(r.text));
+const prices = (html) => [...html.matchAll(/class="price">(?:from )?<b>(?:from )?£(\d+\.\d\d)/g)].map((m) => +m[1]);
+const lowP = prices((await sorted(stamp, "low")).split('class="page-head"')[1]);
+const highP = prices((await sorted(stamp, "high")).split('class="page-head"')[1]);
+check("cheapest first and dearest first put the results in opposite price order", lowP.length > 2 && lowP[0] === Math.min(...lowP) && highP[0] === Math.max(...highP) && lowP[0] < highP[0]);
+check("best match puts a title match above a description-only match", order(await sorted("candle " + stamp, ""), candle) && (await sorted("candle " + stamp, "new")).includes(candle));
+check("top rated and best selling sorts load with results", (await sorted(stamp, "rated")).includes("/item/") && (await sorted(stamp, "popular")).includes("/item/") && /<option value="popular" selected/.test(await sorted(stamp, "popular")));
+r = await guest.get("/c/ceramics?sort=best");
+check("browsing a category has no best match choice and starts on newest", !r.text.includes(">Best match</option>") && /<option value="new" selected/.test(r.text) && (await guest.get("/c/ceramics?sort=low")).status === 200);
+check("an unknown sort falls back safely", (await sorted(stamp, "zzz")).includes("/item/"));
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));

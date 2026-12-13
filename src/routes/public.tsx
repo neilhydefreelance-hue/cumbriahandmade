@@ -64,11 +64,23 @@ app.get("/", async (c) => {
   );
 });
 
+const NEWEST = "l.created_at DESC, l.id DESC";
 const SORTS: Record<string, string> = {
-  new: "l.created_at DESC, l.id DESC",
-  low: "COALESCE(l.sale_price_pence, l.price_pence) ASC",
-  high: "COALESCE(l.sale_price_pence, l.price_pence) DESC",
+  best: NEWEST, // replaced by a title-match ranking when there are search words
+  new: NEWEST,
+  low: `COALESCE(l.sale_price_pence, l.price_pence) ASC, ${NEWEST}`,
+  high: `COALESCE(l.sale_price_pence, l.price_pence) DESC, ${NEWEST}`,
+  rated: `(SELECT AVG(rating) FROM reviews r WHERE r.listing_id = l.id) IS NULL, (SELECT AVG(rating) FROM reviews r WHERE r.listing_id = l.id) DESC, (SELECT COUNT(*) FROM reviews r WHERE r.listing_id = l.id) DESC, ${NEWEST}`,
+  popular: `(SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi JOIN shop_orders so ON so.id = oi.shop_order_id WHERE oi.listing_id = l.id AND so.status IN ('paid', 'dispatched')) DESC, ${NEWEST}`,
 };
+const SORT_LABELS: [string, string][] = [
+  ["best", "Best match"],
+  ["new", "Newest"],
+  ["low", "Price: low to high"],
+  ["high", "Price: high to low"],
+  ["rated", "Top rated"],
+  ["popular", "Best selling"],
+];
 
 /** Split what was typed into words; every word must be found somewhere for a result to match. */
 const searchWords = (q: string) => [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 6);
@@ -90,7 +102,10 @@ const perWord = (sql: string, count: number, offset: number) => Array.from({ len
 async function browse(c: any, opts: { title: string; categorySlug?: string }) {
   const q = str(c.req.query("q"), 80);
   const tag = cleanTags(str(c.req.query("tag"), 40))[0] ?? "";
-  const sort = SORTS[c.req.query("sort") ?? ""] ? c.req.query("sort")! : "new";
+  // A search starts with the best matches first; browsing starts with the newest.
+  const sortDefault = searchWords(q).length ? "best" : "new";
+  const sortAsked = c.req.query("sort") ?? "";
+  const sort = SORTS[sortAsked] && (sortAsked !== "best" || sortDefault === "best") ? sortAsked : sortDefault;
   const pageNo = Math.max(1, int(c.req.query("page")) || 1);
   const per = 24;
   const where = [LIVE];
@@ -100,17 +115,23 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
     args.push(opts.categorySlug);
   }
   const words = searchWords(q);
+  let wordsAt = 0;
   if (words.length) {
+    wordsAt = args.length;
     where.push(...perWord(ITEM_WORD_SQL, words.length, args.length));
     args.push(...words.map(likeArg));
   }
+  // Best match: items with more of the words in their title come first, then the newest.
+  const orderBy = sort === "best" && words.length
+    ? `(${perWord("(l.title LIKE ?1 ESCAPE '\\')", words.length, wordsAt).join(" + ")}) DESC, ${NEWEST}`
+    : SORTS[sort];
   if (tag) {
     // Tags are stored with a comma either side, so this matches the whole tag only.
     args.push(`%,${tag},%`);
     where.push(`l.tags LIKE ?${args.length}`);
   }
   const { results } = await c.env.DB.prepare(
-    `SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${where.join(" AND ")} ORDER BY ${SORTS[sort]} LIMIT ?${args.length + 1} OFFSET ?${args.length + 2}`
+    `SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${where.join(" AND ")} ORDER BY ${orderBy} LIMIT ?${args.length + 1} OFFSET ?${args.length + 2}`
   )
     .bind(...args, per + 1, (pageNo - 1) * per)
     .all();
@@ -126,7 +147,7 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
   const base = new URLSearchParams();
   if (q) base.set("q", q);
   if (tag) base.set("tag", tag);
-  if (sort !== "new") base.set("sort", sort);
+  if (sort !== sortDefault) base.set("sort", sort);
   const link = (p: number) => {
     const u = new URLSearchParams(base);
     if (p > 1) u.set("page", String(p));
@@ -145,9 +166,9 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
           <label>
             Sort by{" "}
             <select name="sort" onchange="this.form.submit()">
-              <option value="new" selected={sort === "new"}>Newest</option>
-              <option value="low" selected={sort === "low"}>Price: low to high</option>
-              <option value="high" selected={sort === "high"}>Price: high to low</option>
+              {SORT_LABELS.filter(([k]) => k !== "best" || sortDefault === "best").map(([k, label]) => (
+                <option value={k} selected={sort === k}>{label}</option>
+              ))}
             </select>
           </label>
           <noscript><button class="btn small">Sort</button></noscript>
