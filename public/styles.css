@@ -344,3 +344,11 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .social-signin .or { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: .9rem; }
 .social-signin .or::before, .social-signin .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .social-btn { text-align: center; }
+
+/* ---------- Membership plans ---------- */
+.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 18px 0; }
+.plan { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 6px; align-content: start; }
+.plan.current { border: 2px solid var(--green); }
+.plan h2 { margin: 0; }
+.plan p { margin: 0; }
+.plan-price b { font-size: 1.6rem; font-family: Georgia, serif; color: var(--green-dark); }

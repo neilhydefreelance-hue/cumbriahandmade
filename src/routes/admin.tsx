@@ -67,7 +67,7 @@ app.get("/admin", async (c) => {
       {rest.map((s) => (
         <div class="row-link">
           <b>{s.name}</b>
-          <span class="grow muted">{s.owner_email} · membership: {s.subscription_status} · payouts: {s.payouts_ready ? "ready" : "not set up"}</span>
+          <span class="grow muted">{s.owner_email} · membership: {s.subscription_status} ({s.plan}) · payouts: {s.payouts_ready ? "ready" : "not set up"}</span>
           <StatusTag s={s.status} />
           <form method="post" action={`/admin/shops/${s.id}`}>
             {s.status === "approved" ? (

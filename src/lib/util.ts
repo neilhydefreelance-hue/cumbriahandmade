@@ -46,6 +46,8 @@ export type Shop = {
   status: "pending" | "approved" | "rejected" | "suspended";
   admin_note: string;
   subscription_status: string;
+  /** Membership plan key, see lib/plans.ts. */
+  plan: string;
   trial_ends_at: string | null;
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;

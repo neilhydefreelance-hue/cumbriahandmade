@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Child } from "hono/jsx";
 import type { Ctx, Env, Shop, Vars } from "../lib/util";
 import { MAX_TAGS, SOCIAL_PLATFORMS, cleanTags, listTags, socialUrl, storeTags } from "../lib/social";
+import { PLANS, activeListings, limitText, planByKey, planOf } from "../lib/plans";
 import { MAX_OPTIONS, MAX_VARIATIONS, parseOptions, type ListingOption } from "../lib/options";
 import { demoMode, fmtDate, gbp, int, orderNo, setFlash, shopIsLive, slugify, str, stripeReady, toPence } from "../lib/util";
 import { requireShop, requireUser } from "../lib/auth";
@@ -17,7 +18,7 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.get("/sell", (c) => {
   const shop = c.get("shop");
   if (shop) return c.redirect(shop.status === "approved" ? "/seller" : "/sell/status");
-  const fee = gbp(int(c.env.SHOP_FEE_PENCE));
+  const fee = gbp(PLANS[0].pence);
   return page(
     c,
     "Sell on Cumbria Handmade",
@@ -25,8 +26,9 @@ app.get("/sell", (c) => {
       <h1>Sell your craft on Cumbria Handmade</h1>
       <p>A marketplace only for makers in Cumbria. No commission, no listing fees.</p>
       <ul class="ticks">
-        <li><b>Free for your first 3 months</b>, then {fee} a month. Cancel any time.</li>
-        <li>Your own shop page, unlimited listings, discount codes and customer messages.</li>
+        <li><b>Free for your first 3 months</b>, then from {fee} a month. Cancel any time.</li>
+        <li>{PLANS.map((p) => `${p.limit === null ? "Unlimited" : p.limit} listings for ${gbp(p.pence)}`).join(", ")} a month. Move between plans whenever you like.</li>
+        <li>Your own shop page, discount codes and customer messages.</li>
         <li>Buyers pay by card; the money is paid out to your bank account.</li>
         <li>Every shop is approved by us, so buyers know it is genuinely local and handmade.</li>
       </ul>
@@ -110,6 +112,7 @@ export async function sellerShell(c: Ctx, title: string, active: string, body: C
     ["/seller/discounts", "Discount codes"],
     ["/messages", unread ? `Messages (${unread})` : "Messages"],
     ["/seller/design", "Shop design"],
+    ["/seller/membership", "Membership"],
     ["/seller/settings", "Shop settings"],
   ];
   return page(
@@ -145,7 +148,8 @@ app.get("/seller", async (c) => {
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM shop_orders WHERE shop_id = ? AND status = 'paid'").bind(shop.id).first<{ n: number }>(),
     c.env.DB.prepare("SELECT COUNT(*) AS n FROM listings WHERE shop_id = ? AND status = 'active'").bind(shop.id).first<{ n: number }>(),
   ]);
-  const fee = gbp(int(c.env.SHOP_FEE_PENCE));
+  const plan = planOf(shop);
+  const fee = gbp(plan.pence);
   return shell(
     c,
     "Seller dashboard",
@@ -166,12 +170,14 @@ app.get("/seller", async (c) => {
               <span>
                 {shop.subscription_status === "trialing" && shop.trial_ends_at ? `Free until ${fmtDate(shop.trial_ends_at)}, then ${fee} a month.` : `${fee} a month.`}
               </span>
+              <span>{plan.name} plan: {live?.n ?? 0}{plan.limit !== null && <> of {plan.limit}</>} listings on sale.</span>
+              <a class="btn small ghost" href="/seller/membership">Change plan</a>
               {!demo && <form method="post" action="/seller/billing"><button class="btn small ghost">Manage billing</button></form>}
             </>
           ) : (
             <>
-              <span>3 months free, then {fee} a month. Cancel any time.</span>
-              <form method="post" action="/seller/subscription/start"><button class="btn small">{demo ? "Start free trial (demo)" : "Start free trial"}</button></form>
+              <span>3 months free, then from {gbp(PLANS[0].pence)} a month. Cancel any time.</span>
+              <a class="btn small" href="/seller/membership">Choose a plan</a>
             </>
           )}
         </div>
@@ -209,8 +215,15 @@ app.post("/seller/subscription/start", async (c) => {
   const user = c.get("user")!;
   const days = int(c.env.TRIAL_DAYS) || 90;
   if (["trialing", "active"].includes(shop.subscription_status)) return c.redirect("/seller");
+  const plan = planByKey((await c.req.parseBody()).plan) ?? planOf(shop);
+  // Coming back after a lapse: the chosen plan must cover what is already on sale.
+  const onSale = await activeListings(c.env.DB, shop.id);
+  if (plan.limit !== null && onSale > plan.limit) {
+    setFlash(c, "err", `You have ${onSale} listings on sale and the ${plan.name} plan covers ${plan.limit}. Choose a larger plan, or take some off sale first.`);
+    return c.redirect("/seller/membership");
+  }
   if (demoMode(c.env)) {
-    await c.env.DB.prepare("UPDATE shops SET subscription_status = 'trialing', trial_ends_at = ? WHERE id = ?").bind(new Date(Date.now() + days * 86400_000).toISOString(), shop.id).run();
+    await c.env.DB.prepare("UPDATE shops SET subscription_status = 'trialing', trial_ends_at = ?, plan = ? WHERE id = ?").bind(new Date(Date.now() + days * 86400_000).toISOString(), plan.key, shop.id).run();
     setFlash(c, "ok", "Free trial started (demo).");
     return c.redirect("/seller");
   }
@@ -226,10 +239,10 @@ app.post("/seller/subscription/start", async (c) => {
       client_reference_id: `shop_${shop.id}`,
       success_url: `${origin}/seller/subscription/return?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/seller`,
-      metadata: { shop_id: shop.id },
+      metadata: { shop_id: shop.id, plan: plan.key },
       // Only the first membership gets the free trial.
-      subscription_data: { metadata: { shop_id: shop.id }, ...(shop.stripe_subscription_id ? {} : { trial_period_days: days }) },
-      line_items: { 0: { quantity: 1, price_data: { currency: "gbp", unit_amount: int(c.env.SHOP_FEE_PENCE), recurring: { interval: "month" }, product_data: { name: `${c.env.SITE_NAME} shop membership` } } } },
+      subscription_data: { metadata: { shop_id: shop.id, plan: plan.key }, ...(shop.stripe_subscription_id ? {} : { trial_period_days: days }) },
+      line_items: { 0: { quantity: 1, price_data: { currency: "gbp", unit_amount: plan.pence, recurring: { interval: "month" }, product_data: { name: `${c.env.SITE_NAME} shop membership`, description: `${plan.name} plan: ${limitText(plan).toLowerCase()}` } } } },
     });
     return c.redirect(session.url, 303);
   } catch (e) {
@@ -241,8 +254,9 @@ app.post("/seller/subscription/start", async (c) => {
 
 export async function applySubscription(env: Env, shopId: number, sub: any) {
   const status = ["trialing", "active", "past_due"].includes(sub.status) ? sub.status : "canceled";
-  await env.DB.prepare("UPDATE shops SET subscription_status = ?, stripe_subscription_id = ?, stripe_customer_id = ?, trial_ends_at = ? WHERE id = ?")
-    .bind(status, sub.id, typeof sub.customer === "string" ? sub.customer : sub.customer?.id ?? null, sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null, shopId)
+  // The plan travels with the Stripe subscription, so the two cannot drift apart.
+  await env.DB.prepare("UPDATE shops SET subscription_status = ?, plan = COALESCE(?, plan), stripe_subscription_id = ?, stripe_customer_id = ?, trial_ends_at = ? WHERE id = ?")
+    .bind(status, planByKey(sub.metadata?.plan)?.key ?? null, sub.id, typeof sub.customer === "string" ? sub.customer : sub.customer?.id ?? null, sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : null, shopId)
     .run();
 }
 
@@ -371,6 +385,7 @@ app.get("/seller/listings", async (c) => {
     "Listings",
     "/seller/listings",
     <>
+      {(() => { const p = planOf(c.get("shop")!); const n = results.filter((l: any) => l.status === "active").length; return <p class="muted">{n}{p.limit !== null && <> of {p.limit}</>} listing{n === 1 && p.limit === null ? "" : "s"} on sale on your {p.name} plan. <a href="/seller/membership">Change plan</a></p>; })()}
       <div class="page-head"><h1>Listings</h1><div class="inline"><a class="btn ghost" href="/seller/listings/import">Upload several at once</a><a class="btn" href="/seller/listings/new">Add a listing</a></div></div>
       {results.length === 0 && <p class="empty">You have no listings yet.</p>}
       {results.map((l) => (
@@ -583,6 +598,12 @@ async function saveListing(c: Ctx, id: number | null) {
   if (saleRaw && (!v.sale_price_pence || v.sale_price_pence < 50 || v.sale_price_pence >= v.price_pence)) return fail("The sale price must be lower than the normal price.");
   if (v.postage_pence === null) return fail("Please enter the postage price, or 0 for free postage.");
   if (!(v.stock >= 0 && v.stock <= 9999)) return fail("Please enter how many you have in stock.");
+  if (v.status === "active" && existing?.status !== "active") {
+    const plan = planOf(shop);
+    const onSale = await activeListings(db, shop.id);
+    if (plan.limit !== null && onSale >= plan.limit)
+      return fail(`Your ${plan.name} plan covers ${plan.limit} listings on sale and you already have ${onSale}. Save this one as a draft, take another listing off sale, or move up a plan on the Membership page.`);
+  }
   if (v.postage_extra_pence === null || v.postage_extra_pence > (v.postage_pence ?? 0)) return fail("The postage for each extra item should be a price no higher than the main postage, or left empty.");
   const tags = cleanTags(v.tags);
   if (tags.length > MAX_TAGS) return fail(`A listing can have up to ${MAX_TAGS} tags. You have entered ${tags.length}.`);
@@ -798,6 +819,13 @@ app.post("/seller/listings/import", async (c) => {
   if (good.length + errors.length === 0) return fail(["There are no listings in the file yet. Add a row for each item under the heading row."], file.name);
   if (good.length > IMPORT_MAX_ROWS) return fail([`The file has ${good.length} listings. Please upload at most ${IMPORT_MAX_ROWS} at a time.`], file.name);
   if (errors.length) return fail(errors, file.name);
+  const importPlan = planOf(shop);
+  const importActive = good.filter((g) => g.status === "active").length;
+  if (importPlan.limit !== null && importActive > 0) {
+    const onSale = await activeListings(db, shop.id);
+    if (onSale + importActive > importPlan.limit)
+      return fail([`Your ${importPlan.name} plan covers ${importPlan.limit} listings on sale. You have ${onSale} and this file would add ${importActive} more. Mark some rows as draft, or move up a plan on the Membership page.`], file.name);
+  }
 
   // All rows are valid: create them together, so a failure part-way cannot leave half a file uploaded.
   await db.batch(

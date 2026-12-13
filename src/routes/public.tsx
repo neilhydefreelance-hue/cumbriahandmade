@@ -4,6 +4,7 @@ import { parseOptions } from "../lib/options";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../lib/util";
 import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
+import { PLANS } from "../lib/plans";
 import { cleanTags, listTags, shopSocials } from "../lib/social";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -485,7 +486,7 @@ const HELP: Record<string, { title: string; body: any }> = {
         <h2>Who can sell</h2>
         <p>Makers based in Cumbria selling items they make themselves. Apply for a shop and we will review your application.</p>
         <h2>What it costs</h2>
-        <p>Your first 3 months are free. After that a shop is £5 a month. We take no commission and charge no listing fees. Card-processing fees charged by the payment provider are deducted from each sale.</p>
+        <p>Your first 3 months are free. After that you choose a monthly plan by how many listings you want on sale at once: {PLANS.map((p) => `${p.name}, ${gbp(p.pence)} for ${p.limit === null ? "unlimited" : `up to ${p.limit}`} listings`).join("; ")}. Drafts do not count, and you can move between plans at any time. We take no commission and charge no fee per listing. Card-processing fees charged by the payment provider are deducted from each sale.</p>
         <h2>Getting paid</h2>
         <p>Payments from buyers are paid out to your bank account by our payment provider, Stripe, which will ask you to verify your identity when you set up payouts.</p>
         <p><a class="btn" href="/sell">Apply to open a shop</a></p>
@@ -546,7 +547,7 @@ const HELP: Record<string, { title: string; body: any }> = {
           <p class="muted">Last updated: 12 December 2026</p>
           <p>This statement explains what personal information Cumbria Handmade collects, why we collect it, who we share it with and the rights you have over it under the UK General Data Protection Regulation (UK GDPR) and the Data Protection Act 2018.</p>
           <h2>1. Who we are</h2>
-          <p>Cumbria Handmade is an online marketplace at cumbriahandmade.co.uk where independent makers in Cumbria sell their work, and where makers can book stalls at our events. {business ? <>It is run by {business}{address && <>, {address}</>}. </> : <b>[business name and address to be added] </b>}We are the “data controller” for the personal information described here.</p>
+          <p>Cumbria Handmade is an online marketplace at cumbriahandmade.co.uk where independent makers in Cumbria sell their work, and where makers can book stalls at our events. {!business ? <b>[business name and address to be added] </b> : business !== c.env.SITE_NAME || address ? <>It is run by {business}{address && <>, {address}</>}. </> : null}We are the “data controller” for the personal information described here.</p>
           <p>For any question about your information, or to use your rights, contact us at {contact}.</p>
           <p>Each maker runs their own shop. When you buy from a shop, the maker receives the details they need to send your order and becomes responsible for how they use those details themselves.</p>
           <h2>2. The information we collect</h2>
