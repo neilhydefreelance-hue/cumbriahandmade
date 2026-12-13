@@ -51,6 +51,7 @@ export type Shop = {
   maker_name: string;
   maker_bio: string;
   maker_photo_key: string | null;
+  banner_key: string | null;
   contact_email: string;
   social_json: string;
   dispatch_days: number | null;

@@ -445,6 +445,24 @@ r = await guest.get("/shop/" + shopSlug);
 check("shop front shows postage and delivery information", r.text.includes("Postage and delivery") && r.text.includes("Usually posted within 3 working days") && r.text.includes("Royal Mail Tracked 48") && r.text.includes("Packed in recycled card"));
 check("item page shows the dispatch time", (await guest.get("/item/" + p2)).text.includes("Usually posted within 3 working days"));
 
+// Shop banner
+r = await seller.get("/seller/design");
+check("banner upload states the image size", r.text.includes("1600 × 400 pixels") && r.text.includes("at least 1200 × 300 pixels") && r.text.includes('name="banner"'));
+const sizedPng = (w, h) => { const b = new Uint8Array(PNG); new DataView(b.buffer).setUint32(16, w); new DataView(b.buffer).setUint32(20, h); return b; };
+let bannerForm = designForm();
+bannerForm.append("banner", new File([sizedPng(800, 200)], "small.png", { type: "image/png" }));
+r = await seller.post("/seller/design", bannerForm);
+check("a banner that is too small is refused with its size", r.text.includes("Your banner is 800 × 200 pixels") && !(await guest.get("/shop/" + shopSlug)).text.includes('class="shop-banner"'));
+bannerForm = designForm();
+bannerForm.append("banner", new File([sizedPng(1600, 400)], "banner.png", { type: "image/png" }));
+r = await seller.post("/seller/design", bannerForm);
+check("seller uploads a shop banner", r.text.includes("Shop design saved") && r.text.includes("Remove banner"));
+r = await guest.get("/shop/" + shopSlug);
+const bannerKey = r.text.match(new RegExp('class="shop-banner" src="/img/([^"]+)"'))?.[1];
+check("shop front shows the banner", !!bannerKey && (await fetch(BASE + "/img/" + bannerKey)).status === 200);
+r = await seller.post("/seller/design", designForm({ remove_banner: "1" }));
+check("seller can remove the banner", !(await guest.get("/shop/" + shopSlug)).text.includes('class="shop-banner"') && (await fetch(BASE + "/img/" + bannerKey)).status === 404);
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));

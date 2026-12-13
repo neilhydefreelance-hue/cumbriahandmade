@@ -11,6 +11,40 @@ export type ShopStyle = keyof typeof SHOP_STYLES;
 
 export const DESIGN_DEFAULTS = { style: "classic" as ShopStyle, accent: "#7b5a8e", bg: "#f7f5f2", text: "#23272a" };
 
+/** Shop banner: shown 4 times as wide as it is tall. */
+export const BANNER = { width: 1600, height: 400, minWidth: 1200, minHeight: 300, maxBytes: 5 * 1024 * 1024 };
+
+/** Read an image's pixel size from its header (PNG, JPEG or WebP). Returns null if it cannot be worked out. */
+export function imageSize(b: Uint8Array): { width: number; height: number } | null {
+  const u16 = (i: number) => (b[i] << 8) | b[i + 1];
+  const u32 = (i: number) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+  const le16 = (i: number) => b[i] | (b[i + 1] << 8);
+  const le24 = (i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+  if (b.length < 30) return null;
+  if (b[0] === 0x89 && b[1] === 0x50) return { width: u32(16), height: u32(20) }; // PNG: IHDR
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    // JPEG: walk the segments to the start-of-frame marker.
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const m = b[i + 1];
+      if (m === 0xff) { i++; continue; }
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { width: u16(i + 7), height: u16(i + 5) };
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+      i += 2 + u16(i + 2);
+    }
+    return null;
+  }
+  if (b[0] === 0x52 && b[8] === 0x57) {
+    // WebP: three kinds of first chunk.
+    const kind = String.fromCharCode(b[12], b[13], b[14], b[15]);
+    if (kind === "VP8X") return { width: le24(24) + 1, height: le24(27) + 1 };
+    if (kind === "VP8 ") return { width: le16(26) & 0x3fff, height: le16(28) & 0x3fff };
+    if (kind === "VP8L") { const n = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24); return { width: (n & 0x3fff) + 1, height: ((n >> 14) & 0x3fff) + 1 }; }
+  }
+  return null;
+}
+
 export const isHex = (s: unknown): s is string => typeof s === "string" && /^#[0-9a-fA-F]{6}$/.test(s);
 
 function luminance(hex: string): number {

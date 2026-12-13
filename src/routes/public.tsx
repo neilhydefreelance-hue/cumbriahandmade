@@ -340,6 +340,7 @@ app.get("/shop/:slug", async (c) => {
       {!shopIsLive(shop) && <div class="flash err">Preview only: this shop is not visible to buyers yet.</div>}
       {isOwner && <p class="owner-bar">This is your shop page. <a href="/seller/design">Change its design</a></p>}
       <div class={`shop-theme shop-style-${theme.style}`} style={theme.cssVars}>
+      {shop.banner_key && <img class="shop-banner" src={`/img/${shop.banner_key}`} alt="" width="1600" height="400" />}
       <div class="shop-head">
         <ShopMark name={shop.name} logo={shop.logo_key} big />
         <div>

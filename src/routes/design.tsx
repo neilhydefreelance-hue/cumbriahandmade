@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Ctx, Env, Shop, Vars } from "../lib/util";
 import { setFlash, str } from "../lib/util";
 import { requireShop } from "../lib/auth";
-import { DESIGN_DEFAULTS, SHOP_STYLES, contrast, isHex, shopTheme, type ShopStyle } from "../lib/design";
+import { BANNER, DESIGN_DEFAULTS, SHOP_STYLES, contrast, imageSize, isHex, shopTheme, type ShopStyle } from "../lib/design";
 import { Field, page } from "../views/layout";
 import { sellerShell, sniffImage } from "./seller";
 
@@ -23,6 +23,25 @@ function DesignForm({ shop, error }: { shop: Shop; error?: string }) {
       {error && <div class="flash err">{error}</div>}
       <form method="post" action="/seller/design" enctype="multipart/form-data" class="form wide-form">
         <div class="panel">
+          <h2>Banner</h2>
+          <p class="muted">A wide picture across the top of your shop page, such as your work on display, your workshop or a Cumbrian view.</p>
+          {shop.banner_key && (
+            <div class="current-img">
+              <img src={`/img/${shop.banner_key}`} alt="Current banner" class="banner-preview" />
+              <label class="check"><input type="checkbox" name="remove_banner" value="1" /> Remove banner</label>
+            </div>
+          )}
+          <label class="field">
+            <span>{shop.banner_key ? "Replace banner" : "Upload a banner"}</span>
+            <input type="file" name="banner" accept="image/jpeg,image/png,image/webp" />
+            <small>
+              <b>Image size: {BANNER.width} × {BANNER.height} pixels</b> (four times as wide as it is tall). It must be at least {BANNER.minWidth} × {BANNER.minHeight} pixels.
+              Other shapes are cropped to fit, keeping the middle, so keep anything important away from the edges. JPEG, PNG or WebP, 5 MB at most.
+            </small>
+          </label>
+        </div>
+
+        <div class="panel">
           <h2>Logo</h2>
           {shop.logo_key && (
             <div class="current-img">
@@ -33,7 +52,7 @@ function DesignForm({ shop, error }: { shop: Shop; error?: string }) {
           <label class="field">
             <span>{shop.logo_key ? "Replace logo" : "Upload your logo"}</span>
             <input type="file" name="logo" accept="image/jpeg,image/png,image/webp" />
-            <small>A square image works best. JPEG, PNG or WebP, 3 MB at most. Without a logo we show the first letter of your shop name.</small>
+            <small><b>Image size: 400 × 400 pixels</b> or larger; a square image works best. JPEG, PNG or WebP, 3 MB at most. Without a logo we show the first letter of your shop name.</small>
           </label>
         </div>
 
@@ -74,7 +93,7 @@ function DesignForm({ shop, error }: { shop: Shop; error?: string }) {
           <label class="field">
             <span>{shop.maker_photo_key ? "Replace your photo" : "Your photo"}</span>
             <input type="file" name="maker_photo" accept="image/jpeg,image/png,image/webp" />
-            <small>You, your workshop or your hands at work. JPEG, PNG or WebP, 3 MB at most.</small>
+            <small>You, your workshop or your hands at work. <b>Image size: 600 × 600 pixels</b> or larger. JPEG, PNG or WebP, 3 MB at most.</small>
           </label>
           <Field label="Your name" name="maker_name" value={shop.maker_name} maxlength={60} placeholder="Maggie Fell" />
           <Field label="Your story" name="maker_bio" value={shop.maker_bio} rows={6} maxlength={1500} hint="Who you are, how you started, what inspires your work." />
@@ -110,20 +129,27 @@ app.post("/seller/design", async (c) => {
     if (contrast(next.accent_color, next.bg_color) < 3) return render(c, draft, "Your accent colour is too close to your background colour, so buttons and links would be hard to see. Pick a stronger accent.");
   }
 
-  const uploads: { field: "logo_key" | "maker_photo_key"; key: string; type: string; data: ArrayBuffer }[] = [];
-  for (const [input, field, label] of [["logo", "logo_key", "logo"], ["maker_photo", "maker_photo_key", "photo"]] as const) {
+  const uploads: { field: "logo_key" | "maker_photo_key" | "banner_key"; key: string; type: string; data: ArrayBuffer }[] = [];
+  for (const [input, field, label] of [["banner", "banner_key", "banner"], ["logo", "logo_key", "logo"], ["maker_photo", "maker_photo_key", "photo"]] as const) {
     const file = f[input];
     if (!(file instanceof File) || file.size === 0) continue;
-    if (file.size > MAX_BYTES) return render(c, draft, `Your ${label} is larger than 3 MB.`);
+    const limit = input === "banner" ? BANNER.maxBytes : MAX_BYTES;
+    if (file.size > limit) return render(c, draft, `Your ${label} is larger than ${limit / 1024 / 1024} MB.`);
     const data = await file.arrayBuffer();
     const kind = sniffImage(new Uint8Array(data.slice(0, 12)));
     if (!kind) return render(c, draft, `Your ${label} is not a JPEG, PNG or WebP image.`);
+    if (input === "banner") {
+      const size = imageSize(new Uint8Array(data.slice(0, 256 * 1024)));
+      if (size && (size.width < BANNER.minWidth || size.height < BANNER.minHeight))
+        return render(c, draft, `Your banner is ${size.width} × ${size.height} pixels, which is too small to look sharp. It needs to be at least ${BANNER.minWidth} × ${BANNER.minHeight} pixels; ${BANNER.width} × ${BANNER.height} is ideal.`);
+    }
     uploads.push({ field, key: `shops/${shop.id}/${input}-${crypto.randomUUID()}.${kind.ext}`, type: kind.type, data });
   }
 
-  const keys = { logo_key: shop.logo_key, maker_photo_key: shop.maker_photo_key };
+  const keys = { logo_key: shop.logo_key, maker_photo_key: shop.maker_photo_key, banner_key: shop.banner_key };
   const stale: string[] = [];
   if (f.remove_logo === "1" && keys.logo_key) { stale.push(keys.logo_key); keys.logo_key = null; }
+  if (f.remove_banner === "1" && keys.banner_key) { stale.push(keys.banner_key); keys.banner_key = null; }
   if (f.remove_photo === "1" && keys.maker_photo_key) { stale.push(keys.maker_photo_key); keys.maker_photo_key = null; }
   for (const u of uploads) {
     await c.env.IMAGES.put(u.key, u.data, { httpMetadata: { contentType: u.type } });
@@ -132,9 +158,9 @@ app.post("/seller/design", async (c) => {
   }
 
   await c.env.DB.prepare(
-    "UPDATE shops SET design_style = ?, accent_color = ?, bg_color = ?, text_color = ?, maker_name = ?, maker_bio = ?, logo_key = ?, maker_photo_key = ? WHERE id = ?"
+    "UPDATE shops SET design_style = ?, accent_color = ?, bg_color = ?, text_color = ?, maker_name = ?, maker_bio = ?, logo_key = ?, maker_photo_key = ?, banner_key = ? WHERE id = ?"
   )
-    .bind(next.design_style, next.accent_color, next.bg_color, next.text_color, next.maker_name, next.maker_bio, keys.logo_key, keys.maker_photo_key, shop.id)
+    .bind(next.design_style, next.accent_color, next.bg_color, next.text_color, next.maker_name, next.maker_bio, keys.logo_key, keys.maker_photo_key, keys.banner_key, shop.id)
     .run();
   for (const k of stale) await c.env.IMAGES.delete(k);
   setFlash(c, "ok", "Shop design saved.");

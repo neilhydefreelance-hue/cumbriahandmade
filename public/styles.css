@@ -333,3 +333,8 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .delivery-info { margin-top: 28px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
 .delivery-info h2 { margin-top: 0; }
 .shop-theme .delivery-info { background: transparent; border-color: var(--s-accent); }
+
+/* ---------- Shop banner ---------- */
+.shop-banner { display: block; width: 100%; height: auto; aspect-ratio: 4 / 1; object-fit: cover; border-radius: var(--radius); margin-bottom: 20px; }
+.banner-preview { width: 100%; max-width: 480px; aspect-ratio: 4 / 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+@media (max-width: 600px) { .shop-banner { aspect-ratio: 3 / 1; } }
