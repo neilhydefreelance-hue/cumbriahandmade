@@ -375,7 +375,7 @@ app.get("/seller/payouts/return", async (c) => {
 app.get("/seller/listings", async (c) => {
   const shop = c.get("shop")!;
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.title, l.sku, l.price_pence, l.sale_price_pence, l.stock, l.status,
+    `SELECT l.id, l.title, l.sku, l.price_pence, l.sale_price_pence, l.stock, l.status, l.suspended,
        (SELECT r2_key FROM listing_images i WHERE i.listing_id = l.id ORDER BY position, id LIMIT 1) AS image_key
      FROM listings l WHERE l.shop_id = ? AND l.status != 'removed' ORDER BY l.id DESC`
   )
@@ -394,7 +394,7 @@ app.get("/seller/listings", async (c) => {
           <Img k={l.image_key} alt="" cls="line-img" />
           <b class="grow">{l.title}{l.sku && <small class="muted sku"> SKU {l.sku}</small>}</b>
           <span>{l.stock} in stock</span>
-          <StatusTag s={l.status} />
+          {l.suspended ? <span class="tag bad">suspended</span> : <StatusTag s={l.status} />}
           <b>{gbp(l.sale_price_pence ?? l.price_pence)}</b>
         </a>
       ))}
@@ -445,6 +445,12 @@ async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: 
     <>
       <p><a href="/seller/listings">← All listings</a></p>
       <h1>{l?.id ? "Edit listing" : "Add a listing"}</h1>
+      {!!l?.suspended && (
+        <div class="flash err">
+          <b>This listing has been suspended by {c.env.SITE_NAME} and is off sale.</b> Reason: {l.suspended_reason}{" "}
+          You can still edit it and save it as a draft. It cannot go back on sale until we restore it, so {c.env.CONTACT_EMAIL ? <a href={"mailto:" + c.env.CONTACT_EMAIL}>email us</a> : "contact us"} once you have put things right.
+        </div>
+      )}
       {error && <div class="flash err">{error}</div>}
       <form method="post" action={l?.id ? `/seller/listings/${l.id}` : "/seller/listings"} enctype="multipart/form-data" class="form">
         <Field label="Title" name="title" value={l?.title} required maxlength={120} />
@@ -599,6 +605,7 @@ async function saveListing(c: Ctx, id: number | null) {
   if (saleRaw && (!v.sale_price_pence || v.sale_price_pence < 50 || v.sale_price_pence >= v.price_pence)) return fail("The sale price must be lower than the normal price.");
   if (v.postage_pence === null) return fail("Please enter the postage price, or 0 for free postage.");
   if (!(v.stock >= 0 && v.stock <= 9999)) return fail("Please enter how many you have in stock.");
+  if (v.status === "active" && existing?.suspended) return fail(`This listing has been suspended by ${c.env.SITE_NAME}, so it cannot go on sale. You can save it as a draft. Please contact us once you have put things right.`);
   if (v.status === "active" && existing?.status !== "active") {
     const plan = planOf(shop);
     const onSale = await activeListings(db, shop.id);

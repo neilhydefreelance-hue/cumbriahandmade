@@ -4,6 +4,7 @@ import type { Ctx, Env, Vars } from "../lib/util";
 import { fmtDate, gbp, int, orderNo, setFlash, str } from "../lib/util";
 import { requireAdmin } from "../lib/auth";
 import { StatusTag, page } from "../views/layout";
+import { sendMail } from "../lib/mail";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.use("/admin/*", requireAdmin);
@@ -92,28 +93,90 @@ app.post("/admin/shops/:id", async (c) => {
 });
 
 app.get("/admin/listings", async (c) => {
+  const q = str(c.req.query("q"), 80);
+  const onlySuspended = c.req.query("suspended") === "1";
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.title, l.status, l.price_pence, s.name AS shop_name FROM listings l JOIN shops s ON s.id = l.shop_id ORDER BY l.id DESC LIMIT 200`
-  ).all<any>();
+    `SELECT l.id, l.title, l.status, l.price_pence, l.suspended, l.suspended_reason, l.suspended_at, s.name AS shop_name FROM listings l JOIN shops s ON s.id = l.shop_id
+     WHERE (?1 = '' OR l.title LIKE ?2 ESCAPE '\\' OR s.name LIKE ?2 ESCAPE '\\') AND (?3 = 0 OR l.suspended = 1)
+     ORDER BY l.suspended DESC, l.id DESC LIMIT 200`
+  ).bind(q, `%${q.replace(/[\\%_]/g, "\\$&")}%`, onlySuspended ? 1 : 0).all<any>();
   return shell(
     c,
     "Listings",
     "/admin/listings",
     <>
       <h1>Listings</h1>
-      {results.length === 0 && <p class="empty">No listings yet.</p>}
+      <p class="muted">Suspend a listing to take it off sale while a problem is sorted out. The maker is emailed your reason, can still edit the listing, but cannot put it back on sale until you restore it. Remove deletes a listing for good.</p>
+      <form method="get" action="/admin/listings" class="inline">
+        <input name="q" value={q} placeholder="Search by item or shop name" aria-label="Search listings" maxlength={80} />
+        <label class="check"><input type="checkbox" name="suspended" value="1" checked={onlySuspended} /> Suspended only</label>
+        <button class="btn small ghost">Search</button>
+      </form>
+      {results.length === 0 && <p class="empty">{q || onlySuspended ? "No listings match." : "No listings yet."}</p>}
       {results.map((l) => (
         <div class="row-link">
           <a class="grow" href={`/item/${l.id}`}><b>{l.title}</b> <span class="muted">· {l.shop_name}</span></a>
-          <StatusTag s={l.status} />
+          {l.suspended ? <span class="tag bad">suspended</span> : <StatusTag s={l.status} />}
           <b>{gbp(l.price_pence)}</b>
+          {l.status !== "removed" && (l.suspended ? (
+            <form method="post" action={`/admin/listings/${l.id}/restore`}><button class="btn small ghost">Restore</button></form>
+          ) : (
+            <form method="post" action={`/admin/listings/${l.id}/suspend`} class="inline">
+              <input name="reason" required maxlength={300} placeholder="Reason, shown to the maker" aria-label={`Reason for suspending ${l.title}`} />
+              <button class="btn small ghost">Suspend</button>
+            </form>
+          ))}
           {l.status !== "removed" && (
             <form method="post" action={`/admin/listings/${l.id}/remove`}><button class="btn small ghost">Remove</button></form>
           )}
+          {!!l.suspended && <small class="muted suspend-reason">Suspended {fmtDate(l.suspended_at)}: {l.suspended_reason}</small>}
         </div>
       ))}
     </>
   );
+});
+
+/** Tell the maker by email when one of their listings is suspended or restored. */
+function tellMaker(c: Ctx, listingId: number, subject: string, paragraphs: string[]) {
+  c.executionCtx.waitUntil(
+    (async () => {
+      const row = await c.env.DB.prepare("SELECT u.email FROM listings l JOIN shops s ON s.id = l.shop_id JOIN users u ON u.id = s.user_id WHERE l.id = ?").bind(listingId).first<{ email: string }>();
+      if (!row?.email) return;
+      await sendMail(c.env, { to: row.email.toLowerCase(), subject, paragraphs, button: { label: "View the listing", url: `${new URL(c.req.url).origin}/seller/listings/${listingId}` } });
+    })().catch((e) => console.error("listing suspension email failed", e))
+  );
+}
+
+app.post("/admin/listings/:id/suspend", async (c) => {
+  const id = int(c.req.param("id"));
+  const reason = str((await c.req.parseBody()).reason, 300);
+  if (!reason) {
+    setFlash(c, "err", "Please give a reason, so the maker knows what to put right.");
+    return c.redirect("/admin/listings");
+  }
+  const l = await c.env.DB.prepare("UPDATE listings SET suspended = 1, suspended_reason = ?, suspended_at = datetime('now'), status = 'draft' WHERE id = ? AND status != 'removed' AND suspended = 0 RETURNING title").bind(reason, id).first<{ title: string }>();
+  if (l) {
+    setFlash(c, "ok", `“${l.title}” is suspended and off sale. The maker has been emailed.`);
+    tellMaker(c, id, `Your listing “${l.title}” has been suspended`, [
+      `We have taken your listing “${l.title}” off sale on ${c.env.SITE_NAME}.`,
+      `Reason: ${reason}`,
+      "You can still edit the listing. It cannot go back on sale until we restore it, so once you have put things right, reply to us and we will take another look. The rest of your shop is not affected.",
+    ]);
+  }
+  return c.redirect("/admin/listings");
+});
+
+app.post("/admin/listings/:id/restore", async (c) => {
+  const id = int(c.req.param("id"));
+  const l = await c.env.DB.prepare("UPDATE listings SET suspended = 0, suspended_reason = '', suspended_at = NULL WHERE id = ? AND suspended = 1 RETURNING title").bind(id).first<{ title: string }>();
+  if (l) {
+    setFlash(c, "ok", `“${l.title}” is restored. It is a draft until the maker puts it back on sale.`);
+    tellMaker(c, id, `Your listing “${l.title}” has been restored`, [
+      `Your listing “${l.title}” is no longer suspended on ${c.env.SITE_NAME}.`,
+      "It is saved as a draft. Open the listing, set it to on sale and save it when you are ready.",
+    ]);
+  }
+  return c.redirect("/admin/listings");
 });
 
 app.post("/admin/listings/:id/remove", async (c) => {

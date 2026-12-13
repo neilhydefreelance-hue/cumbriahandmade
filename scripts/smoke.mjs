@@ -589,6 +589,34 @@ r = await buyer.get("/basket");
 check("postage returns if the shop stops offering collection", r.text.includes("£16.00") && !r.text.includes("Collect in person"));
 for (const m of r.text.matchAll(/name="item_id" value="(\d+)"/g)) await buyer.post("/basket/update", { item_id: m[1], quantity: "0" });
 
+// Admin suspends a single listing
+const susTitle = "Collect jug " + stamp;
+const jugForm = (status) => { const fd = form(); fd.delete("images"); fd.set("title", susTitle); fd.set("price", "12.00"); fd.set("sale_price", ""); fd.set("postage", "4.00"); fd.set("stock", "4"); fd.set("status", status); return fd; };
+r = await admin.get("/admin/listings?q=" + encodeURIComponent(susTitle));
+check("admin can search listings and sees a suspend control", r.text.includes(susTitle) && r.text.includes("/admin/listings/" + jugId + "/suspend") && !r.text.includes("Speckled stoneware mug"));
+check("only an admin can suspend a listing", (await seller.post("/admin/listings/" + jugId + "/suspend", { reason: "x" })).path !== "/admin/listings" && (await guest.get("/item/" + jugId)).status === 200);
+r = await admin.post("/admin/listings/" + jugId + "/suspend", { reason: "" });
+check("suspending needs a reason", r.text.includes("Please give a reason") && (await guest.get("/item/" + jugId)).status === 200);
+r = await admin.post("/admin/listings/" + jugId + "/suspend", { reason: "Photo is not of the item " + stamp });
+check("admin suspends a listing", r.text.includes("is suspended and off sale") && (await admin.get("/admin/listings?suspended=1")).text.includes("Photo is not of the item " + stamp));
+check("a suspended listing is hidden from buyers", (await guest.get("/item/" + jugId)).status === 404 && !(await guest.get("/shop/" + shopSlug)).text.includes(susTitle) && !(await guest.get("/search?q=" + encodeURIComponent(susTitle))).text.includes("/item/" + jugId));
+await buyer.post("/basket/add", { listing_id: jugId, quantity: "1" });
+check("it cannot be bought", !(await buyer.get("/basket")).text.includes(susTitle));
+check("the rest of the shop stays on sale", (await guest.get("/shop/" + shopSlug)).status === 200 && (await guest.get("/item/" + listing2)).status === 200);
+r = await seller.get("/seller/listings");
+check("seller sees the listing is suspended", r.text.includes("suspended"));
+r = await seller.get("/seller/listings/" + jugId);
+check("seller is told why", r.text.includes("has been suspended by") && r.text.includes("Photo is not of the item " + stamp));
+r = await seller.post("/seller/listings/" + jugId, jugForm("active"));
+check("seller cannot put a suspended listing back on sale", r.text.includes("so it cannot go on sale") && (await guest.get("/item/" + jugId)).status === 404);
+r = await seller.post("/seller/listings/" + jugId, jugForm("draft"));
+check("seller can still edit it as a draft", r.text.includes("Listing saved"));
+check("only an admin can restore it", (await seller.post("/admin/listings/" + jugId + "/restore")).path !== "/admin/listings" && (await seller.get("/seller/listings/" + jugId)).text.includes("has been suspended by"));
+r = await admin.post("/admin/listings/" + jugId + "/restore");
+check("admin restores the listing as a draft", r.text.includes("is restored") && (await guest.get("/item/" + jugId)).status === 404 && !(await seller.get("/seller/listings/" + jugId)).text.includes("has been suspended by"));
+r = await seller.post("/seller/listings/" + jugId, jugForm("active"));
+check("seller can put it back on sale after it is restored", r.text.includes("Listing saved") && (await guest.get("/item/" + jugId)).status === 200);
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));
