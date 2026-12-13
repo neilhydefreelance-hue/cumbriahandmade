@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cumbria Handmade</string>
+    <!-- Lets Android check the site's /.well-known/assetlinks.json so the app opens without an address bar. -->
+    <string name="asset_statements">
+        [{
+            \"relation\": [\"delegate_permission/common.handle_all_urls\"],
+            \"target\": {\"namespace\": \"web\", \"site\": \"https://cumbriahandmade.co.uk\"}
+        }]
+    </string>
+</resources>

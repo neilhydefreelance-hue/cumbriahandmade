@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Ctx, Env, Vars, Shop } from "../lib/util";
 import { parseOptions } from "../lib/options";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../lib/util";
-import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
+import { CARD_SELECT, CATEGORIES_NAV, Card, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
 import { PLANS } from "../lib/plans";
 import { appearanceDates, upcomingAppearances } from "./appearances";
@@ -179,6 +179,52 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
 }
 
 app.get("/search", (c) => browse(c, { title: "All items" }));
+
+// The Shop tab: a row of items from every category, each row scrolling sideways, with a link to the whole category.
+app.get("/shop", async (c) => {
+  const db = c.env.DB;
+  const [cats, items] = await Promise.all([
+    db.prepare("SELECT id, slug, name FROM categories ORDER BY position, id").all<{ id: number; slug: string; name: string }>(),
+    db.prepare(
+      `WITH ranked AS (
+         SELECT l.id, ROW_NUMBER() OVER (PARTITION BY l.category_id ORDER BY (l.stock > 0) DESC, l.created_at DESC, l.id DESC) AS rn
+         FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${LIVE} AND l.category_id IS NOT NULL
+       )
+       SELECT ${CARD_SELECT}, l.category_id FROM ranked r JOIN listings l ON l.id = r.id JOIN shops s ON s.id = l.shop_id
+       WHERE r.rn <= 10 ORDER BY r.rn`
+    ).all<CardListing & { category_id: number }>(),
+  ]);
+  const rows = cats.results
+    .map((cat) => ({ cat, items: items.results.filter((l) => l.category_id === cat.id) }))
+    .filter((r) => r.items.length > 0);
+  return page(
+    c,
+    "Shop",
+    <>
+      <h1 class="page-title">Shop</h1>
+      <nav class="chips" aria-label="Categories">
+        <a href="/search">Everything</a>
+        {cats.results.map((cat) => <a href={`/c/${cat.slug}`}>{cat.name}</a>)}
+        <a href="/shops">Makers</a>
+      </nav>
+      {rows.length === 0 && <p class="empty">The first makers are setting up their shops. Check back soon.</p>}
+      {rows.map(({ cat, items }) => (
+        <section class="shelf">
+          <div class="shelf-head">
+            <h2>{cat.name}</h2>
+            <a href={`/c/${cat.slug}`}>See all</a>
+          </div>
+          <div class="shelf-row">
+            {items.map((l) => <Card l={l} />)}
+            <a class="card shelf-more" href={`/c/${cat.slug}`}>
+              <span>See all<br />{cat.name}</span>
+            </a>
+          </div>
+        </section>
+      ))}
+    </>
+  );
+});
 
 app.get("/c/:slug", async (c) => {
   const cat = await c.env.DB.prepare("SELECT name, slug FROM categories WHERE slug = ?").bind(c.req.param("slug")).first<{ name: string; slug: string }>();

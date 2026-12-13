@@ -19,6 +19,13 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
   const flash = c.get("flash");
   const site = c.env.SITE_NAME;
   const demo = c.env.DEMO_PAYMENTS === "true" && !c.env.STRIPE_SECRET_KEY;
+  const path = c.req.path;
+  const tab = appTab(path);
+  const isRoot = TAB_ROOTS.includes(path);
+  // On phones the search bar is only shown where people are shopping; elsewhere the screen goes to the page itself.
+  const showSearch = path === "/" || path === "/shop" || path === "/search" || path === "/shops" || path.startsWith("/c/");
+  const bodyClass = [`tab-${tab}`, isRoot ? "is-root" : "is-sub", showSearch ? "" : "no-search"].filter(Boolean).join(" ");
+  const backTo = tab === "you" ? "/you" : tab === "basket" ? "/basket" : tab === "shop" ? "/shop" : "/";
   return c.html(
     <html lang="en-GB">
       <head>
@@ -28,8 +35,12 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
         <meta name="description" content="Buy handmade crafts direct from independent makers across Cumbria and the Lake District." />
         <link rel="stylesheet" href="/styles.css" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+        <meta name="theme-color" content="#4b2e6e" />
+        <script src="/app.js" defer></script>
       </head>
-      <body>
+      <body class={bodyClass}>
         {demo && <div class="demo-bar">Demo mode: payments are simulated. No money is taken.</div>}
         <header class="site-header">
           <div class="wrap header-row">
@@ -38,7 +49,7 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
               <span class="brand-name">Cumbria <b>Handmade</b></span>
             </a>
             <form action="/search" method="get" class="search" role="search">
-              <input type="search" name="q" placeholder="Search for handmade things…" aria-label="Search" />
+              <input type="search" name="q" placeholder="Search for handmade things…" aria-label="Search" value={path === "/search" ? c.req.query("q") ?? "" : ""} />
               <button type="submit">Search</button>
             </form>
             <nav class="user-nav" aria-label="Account">
@@ -69,6 +80,17 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
             </div>
           </nav>
         </header>
+        {!isRoot && (
+          <div class="app-back">
+            <div class="wrap">
+              <a href={backTo} data-back>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+                Back
+              </a>
+              {title && <span class="clip">{title}</span>}
+            </div>
+          </div>
+        )}
         <main class={opts.wide ? "wrap wide" : "wrap"}>
           {flash && (
             <div class={`flash ${flash.kind}`} role="status">
@@ -103,11 +125,54 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
             </div>
           </div>
         </footer>
+        <TabBar tab={tab} basket={c.get("cartCount")} />
       </body>
     </html>,
     (opts.status ?? 200) as any
   );
 }
+
+/** The five screens of the phone app's bottom tab bar. */
+export const TAB_ROOTS = ["/", "/shop", "/account/favourites", "/basket", "/you"];
+
+/** Which bottom tab a page belongs to, so the right one is lit and Back knows where to go. */
+export function appTab(path: string): "home" | "shop" | "fav" | "basket" | "you" {
+  if (path === "/") return "home";
+  if (path === "/account/favourites") return "fav";
+  if (path === "/basket" || path === "/checkout" || path.startsWith("/checkout/")) return "basket";
+  if (path === "/you" || /^\/(account|messages|seller|sell|admin|login|register|forgot-password|reset-password|help|events)(\/|$)/.test(path)) return "you";
+  return "shop";
+}
+
+const TAB_ICONS: Record<string, Child> = {
+  home: <path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />,
+  shop: <><path d="M4 10v10h16V10" /><path d="M3 10l1.5-6h15L21 10" /><path d="M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" /><path d="M10 20v-5h4v5" /></>,
+  fav: <path d="M12 20s-7.5-4.6-9.2-9.3C1.7 7.5 3.9 4.5 7 4.5c2 0 3.3 1.1 5 3 1.7-1.9 3-3 5-3 3.1 0 5.3 3 4.2 6.2C19.5 15.4 12 20 12 20z" />,
+  you: <><circle cx="12" cy="8" r="4" /><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6" /></>,
+  basket: <><path d="M3 9h18l-2 11H5z" /><path d="M8 9l3-6M16 9l-3-6" /></>,
+};
+
+const TabBar = ({ tab, basket }: { tab: string; basket: number }) => (
+  <nav class="tabbar" aria-label="App">
+    {(
+      [
+        ["home", "/", "Home"],
+        ["shop", "/shop", "Shop"],
+        ["fav", "/account/favourites", "Favourites"],
+        ["you", "/you", "You"],
+        ["basket", "/basket", "Basket"],
+      ] as const
+    ).map(([key, href, label]) => (
+      <a href={href} class={tab === key ? "on" : ""} aria-current={tab === key ? "page" : undefined}>
+        <span class="tab-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true">{TAB_ICONS[key]}</svg>
+          {key === "basket" && basket > 0 && <span class="tab-badge">{basket}</span>}
+        </span>
+        {label}
+      </a>
+    ))}
+  </nav>
+);
 
 export type CardListing = {
   id: number;

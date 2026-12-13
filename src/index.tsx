@@ -18,6 +18,7 @@ import appearances from "./routes/appearances";
 import cases from "./routes/cases";
 import events from "./routes/events";
 import oauth from "./routes/oauth";
+import you from "./routes/you";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -37,6 +38,19 @@ app.use(
   })
 );
 
+// Proves to Android that the Cumbria Handmade app belongs to this site, so it opens full screen without an address bar.
+app.get("/.well-known/assetlinks.json", (c) => {
+  const fingerprints = (c.env.ANDROID_CERT_SHA256 ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return c.json(
+    fingerprints.length
+      ? [{
+          relation: ["delegate_permission/common.handle_all_urls"],
+          target: { namespace: "android_app", package_name: "uk.co.cumbriahandmade.app", sha256_cert_fingerprints: fingerprints },
+        }]
+      : []
+  );
+});
+
 // Webhooks are authenticated by signature, not cookies, so they sit before CSRF and session loading.
 app.route("/", webhooks);
 // Social sign-in: Apple replies with a cross-site POST, which the CSRF check would refuse. A one-time state value guards it instead.
@@ -46,6 +60,7 @@ app.use(csrf());
 app.use(loadContext);
 
 app.route("/", publicRoutes);
+app.route("/", you);
 app.route("/", auth);
 app.route("/", cart);
 app.route("/", account);

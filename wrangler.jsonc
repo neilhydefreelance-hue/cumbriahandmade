@@ -30,6 +30,9 @@
     // Sign-in providers to switch off without deleting their keys: any of google, facebook, apple, separated by commas.
     // Empty turns every provider with keys back on.
     "SIGN_IN_OFF": "facebook",
+    // Android app signing-key fingerprints (comma-separated). If the app goes on Google Play, add Play's
+    // "App signing key certificate" SHA-256 from Play Console > Test and release > App integrity.
+    "ANDROID_CERT_SHA256": "B0:3A:A9:7B:E4:40:FE:01:2F:50:44:4B:11:08:93:C6:32:03:0F:EB:22:74:D6:FD:95:48:E8:8B:B7:A9:D3:E6",
     "SHOP_FEE_PENCE": "500",
     "TRIAL_DAYS": "90"
   }

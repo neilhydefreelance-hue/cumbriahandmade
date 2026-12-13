@@ -1,0 +1,59 @@
+plugins {
+    id "com.android.application"
+}
+
+// The address the app opens. Change it here to point a test build at another copy of the site.
+def siteHost = "cumbriahandmade.co.uk"
+
+// Release signing comes from environment variables (set by the GitHub workflow from repository secrets).
+def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+
+android {
+    namespace "uk.co.cumbriahandmade.app"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "uk.co.cumbriahandmade.app"
+        minSdk 23
+        targetSdk 36
+        versionCode Integer.parseInt(System.getenv("ANDROID_VERSION_CODE") ?: "1")
+        versionName System.getenv("ANDROID_VERSION_NAME") ?: "1.0.0"
+
+        manifestPlaceholders = [
+            hostName       : siteHost,
+            defaultUrl     : "https://" + siteHost + "/?source=app",
+            launcherName   : "Cumbria Handmade",
+            themeColor     : "#4B2E6E",
+            navColor       : "#F7F5F2",
+            backgroundColor: "#F7F5F2",
+        ]
+    }
+
+    signingConfigs {
+        if (keystorePath) {
+            release {
+                storeFile file(keystorePath)
+                storeType "pkcs12"
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "upload"
+                keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystorePath) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.8.0"
+}

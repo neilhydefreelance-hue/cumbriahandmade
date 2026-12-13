@@ -367,3 +367,93 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 
 /* ---------- Shops in search results ---------- */
 .search-shops h2 { margin: 18px 0 10px; }
+
+/* ---------- Shop tab: category chips and sideways-scrolling shelves (all screen sizes) ---------- */
+.page-title { margin-bottom: 14px; }
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px; margin: 0 0 6px; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips a { flex: 0 0 auto; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); text-decoration: none; color: var(--green-dark); font-weight: 600; font-size: .9rem; }
+.chips a:hover { border-color: var(--green); }
+.shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.shelf-head a { font-weight: 600; text-decoration: none; white-space: nowrap; }
+.shelf-row { display: grid; grid-auto-flow: column; grid-auto-columns: 200px; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; scrollbar-width: thin; }
+.shelf-row > * { scroll-snap-align: start; }
+.shelf-more { align-items: center; justify-content: center; text-align: center; font-weight: 600; color: var(--green); background: #f2edf7; }
+
+/* ---------- You tab: grouped menu ---------- */
+.you-head { margin-bottom: 4px; }
+.you-head p { margin: 0 0 6px; }
+.you-head .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.menu { max-width: 620px; }
+.menu h2 { font-size: 1rem; font-family: inherit; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 26px 0 8px; }
+.menu-list { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.menu-list a { display: flex; align-items: center; gap: 10px; padding: 14px 16px; min-height: 52px; text-decoration: none; color: var(--ink); font-weight: 600; }
+.menu-list a + a { border-top: 1px solid var(--line); }
+.menu-list a > span:first-child { flex: 1; }
+.menu-list a:hover, .menu-list a:active { background: var(--cream); color: var(--ink); }
+.menu-list svg { width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+.you-signout { max-width: 620px; margin-top: 22px; }
+
+/* ---------- Phone app: bottom tab bar, Back bar, compact header ----------
+   Hidden on wider screens, where the header links and footer do the same job. */
+.tabbar, .app-back { display: none; }
+@media (max-width: 800px) {
+  body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  input, select, textarea { font-size: 16px; }
+
+  .tabbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; background: var(--paper); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -2px 10px rgba(54, 32, 79, .06); }
+  .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px 7px; min-height: 60px; text-decoration: none; color: var(--muted); font-size: .72rem; font-weight: 600; -webkit-tap-highlight-color: transparent; }
+  .tabbar a.on { color: var(--green); }
+  .tab-icon { position: relative; display: block; width: 26px; height: 26px; }
+  .tab-icon svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tabbar a.on .tab-icon svg { stroke-width: 2.2; }
+  .tabbar a.on[href="/account/favourites"] svg path { fill: currentColor; }
+  .tab-badge { position: absolute; top: -4px; right: -9px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: .7rem; line-height: 18px; text-align: center; }
+
+  /* Header: logo and search only. Account links live in the tab bar and the You tab. */
+  .site-header { position: sticky; top: 0; z-index: 40; }
+  .header-row { gap: 10px; padding-top: 10px; padding-bottom: 10px; }
+  .brand-mark { width: 34px; height: 34px; }
+  .brand-name { font-size: 1.1rem; }
+  .search { flex-basis: 100%; }
+  .user-nav, .cat-nav, .site-footer { display: none; }
+  .no-search .search { display: none; }
+  .no-search .header-row { justify-content: center; }
+  .is-sub .site-header { position: static; }
+
+  .app-back { display: block; position: sticky; top: 0; z-index: 40; background: var(--paper); border-bottom: 1px solid var(--line); }
+  .app-back .wrap { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+  .app-back a { display: flex; align-items: center; gap: 2px; margin-left: -6px; padding: 8px 8px 8px 2px; text-decoration: none; font-weight: 600; flex: 0 0 auto; }
+  .app-back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .app-back span { color: var(--muted); font-size: .92rem; min-width: 0; }
+
+  .wrap { padding: 0 14px; }
+  main.wrap { padding-top: 14px; padding-bottom: 28px; }
+  h1 { font-size: 1.55rem; }
+  h2 { font-size: 1.2rem; margin: 1.4rem 0 .7rem; }
+
+  /* Home: straight to categories and new items. */
+  .tab-home .hero { display: none; }
+  .tab-home main > section:first-of-type h2 { margin-top: .4rem; }
+  .cats { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .cat-tile { padding: 14px 10px; font-size: .95rem; }
+
+  /* Two products to a row, like a shopping app. */
+  .grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card-body { padding: 8px 10px 11px; font-size: .9rem; }
+  .card-shop { font-size: .8rem; }
+  .shelf-row { grid-auto-columns: 42%; gap: 10px; margin: 0 -14px; padding: 0 14px 8px; scroll-padding: 0 14px; scrollbar-width: none; }
+  .shelf-row::-webkit-scrollbar { display: none; }
+  .tab-shop .page-title { display: none; }
+  .chips { margin: 0 -14px 4px; padding: 2px 14px 6px; }
+
+  /* Account, shop and admin pages: the You tab is the menu, so the side menu goes. */
+  .dash > .side { display: none; }
+  .dash { gap: 0; }
+
+  /* Bigger touch targets. */
+  .btn { padding: 12px 22px; }
+  .btn.small { padding: 7px 14px; }
+  .row-link { padding: 14px; }
+  .menu { max-width: none; }
+}

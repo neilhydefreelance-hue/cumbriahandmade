@@ -22,6 +22,8 @@ export type Env = {
   GOOGLE_CLIENT_SECRET?: string;
   /** Comma-separated sign-in providers to switch off without deleting their keys, e.g. "facebook". */
   SIGN_IN_OFF?: string;
+  /** SHA-256 fingerprints of the Android app's signing keys, comma-separated, for /.well-known/assetlinks.json. */
+  ANDROID_CERT_SHA256?: string;
   FACEBOOK_APP_ID?: string;
   FACEBOOK_APP_SECRET?: string;
   APPLE_CLIENT_ID?: string; // the Services ID
