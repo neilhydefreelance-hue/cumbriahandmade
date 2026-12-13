@@ -364,3 +364,6 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 
 /* ---------- Suspended listings ---------- */
 .row-link .suspend-reason { flex-basis: 100%; }
+
+/* ---------- Shops in search results ---------- */
+.search-shops h2 { margin: 18px 0 10px; }

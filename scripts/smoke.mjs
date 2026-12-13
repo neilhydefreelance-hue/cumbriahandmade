@@ -617,6 +617,26 @@ check("admin restores the listing as a draft", r.text.includes("is restored") &&
 r = await seller.post("/seller/listings/" + jugId, jugForm("active"));
 check("seller can put it back on sale after it is restored", r.text.includes("Listing saved") && (await guest.get("/item/" + jugId)).status === 200);
 
+// Search covers all product information and shop fronts
+const find = async (q) => (await guest.get("/search?q=" + encodeURIComponent(q))).text;
+const candle = "Lavender soy candle " + stamp;
+check("search matches words in any order", (await find(stamp + " candle lavender")).includes(candle));
+check("every word must match", !(await find("candle " + stamp + " zzzznotaword")).includes(candle));
+check("search finds an item by its variation name", (await find("Large " + stamp)).includes(candle) && !(await find("Large " + stamp)).includes("Tagged teapot " + stamp));
+check("search finds an item by a custom option", (await find("ribbon colour " + stamp)).includes(candle) && (await find("gold " + stamp)).includes(candle));
+check("search finds an item by its SKU or a variation's SKU", (await find("CANDLE-LAV " + stamp)).includes(candle) && (await find("candle-lav-l " + stamp)).includes(candle));
+check("search finds an item by its description", (await find("oatmeal glaze " + stamp)).includes("Speckled stoneware mug " + stamp) || (await find("oatmeal glaze")).includes("stoneware mug"));
+check("search finds items by category name", (await find("ceramics " + stamp)).includes(stamp));
+check("search finds items by the shop's town", (await find("keswick " + stamp)).includes("/item/"));
+check("option wording inside the data format does not match", !(await find("required " + stamp)).includes(candle) && !(await find("choices " + stamp)).includes(candle));
+r = { text: await find("Fellside Pottery " + stamp) };
+check("search results include the matching shop front", r.text.includes("<h2>Makers</h2>") && r.text.includes('class="shop-tile" href="/shop/' + shopSlug + '"') && r.text.includes("<h2>Items</h2>"));
+check("a shop is found by its description, tagline and town", (await find("workshop " + stamp)).includes('class="shop-tile" href="/shop/' + shopSlug + '"') && (await find("stoneware fells keswick " + stamp)).includes('class="shop-tile" href="/shop/' + shopSlug + '"'));
+check("a search that matches no shop shows no makers section", !(await find("lavender candle " + stamp)).includes("<h2>Makers</h2>"));
+check("percent signs and underscores are searched literally", !(await find("%")).includes("/item/") || !(await find("100%_zz")).includes("/item/"));
+check("browsing without a search shows no makers section", !(await guest.get("/search")).text.includes("<h2>Makers</h2>") && (await guest.get("/search")).text.includes("/item/"));
+check("category and tag pages still work", (await guest.get("/c/ceramics")).status === 200 && (await guest.get("/search?tag=tag" + stamp + "&q=teapot")).text.includes("Tagged teapot " + stamp));
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));

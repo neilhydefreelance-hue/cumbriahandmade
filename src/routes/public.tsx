@@ -70,6 +70,23 @@ const SORTS: Record<string, string> = {
   high: "COALESCE(l.sale_price_pence, l.price_pence) DESC",
 };
 
+/** Split what was typed into words; every word must be found somewhere for a result to match. */
+const searchWords = (q: string) => [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 6);
+const likeArg = (word: string) => "%" + word.replace(/[\\%_]/g, "\\$&") + "%";
+
+/** Everything a buyer can read about an item: title, description, tags, SKU, category, variations, custom options, and its shop. */
+const ITEM_WORD_SQL = `(l.title LIKE ?1 ESCAPE '\\' OR l.description LIKE ?1 ESCAPE '\\' OR l.tags LIKE ?1 ESCAPE '\\' OR l.sku LIKE ?1 ESCAPE '\\' OR l.variation_label LIKE ?1 ESCAPE '\\'
+  OR s.name LIKE ?1 ESCAPE '\\' OR s.location LIKE ?1 ESCAPE '\\'
+  OR EXISTS (SELECT 1 FROM categories cg WHERE cg.id = l.category_id AND cg.name LIKE ?1 ESCAPE '\\')
+  OR EXISTS (SELECT 1 FROM listing_variations lv WHERE lv.listing_id = l.id AND (lv.name LIKE ?1 ESCAPE '\\' OR lv.sku LIKE ?1 ESCAPE '\\'))
+  OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(l.options_json) THEN l.options_json ELSE '[]' END) jo
+             WHERE json_extract(jo.value, '$.label') LIKE ?1 ESCAPE '\\' OR json_extract(jo.value, '$.choices') LIKE ?1 ESCAPE '\\'))`;
+/** Everything on a shop front. */
+const SHOP_WORD_SQL = `(s.name LIKE ?1 ESCAPE '\\' OR s.tagline LIKE ?1 ESCAPE '\\' OR s.description LIKE ?1 ESCAPE '\\' OR s.location LIKE ?1 ESCAPE '\\'
+  OR s.maker_name LIKE ?1 ESCAPE '\\' OR s.maker_bio LIKE ?1 ESCAPE '\\')`;
+/** Give each word's condition its own numbered placeholder, starting after `offset` earlier ones. */
+const perWord = (sql: string, count: number, offset: number) => Array.from({ length: count }, (_, i) => sql.replaceAll("?1", `?${offset + i + 1}`));
+
 async function browse(c: any, opts: { title: string; categorySlug?: string }) {
   const q = str(c.req.query("q"), 80);
   const tag = cleanTags(str(c.req.query("tag"), 40))[0] ?? "";
@@ -82,21 +99,28 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
     where.push("l.category_id = (SELECT id FROM categories WHERE slug = ?)");
     args.push(opts.categorySlug);
   }
-  if (q) {
-    where.push("(l.title LIKE ? ESCAPE '\\' OR l.description LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\' OR l.tags LIKE ? ESCAPE '\\')");
-    const like = "%" + q.replace(/[\\%_]/g, "\\$&") + "%";
-    args.push(like, like, like, like.toLowerCase());
+  const words = searchWords(q);
+  if (words.length) {
+    where.push(...perWord(ITEM_WORD_SQL, words.length, args.length));
+    args.push(...words.map(likeArg));
   }
   if (tag) {
     // Tags are stored with a comma either side, so this matches the whole tag only.
-    where.push("l.tags LIKE ?");
     args.push(`%,${tag},%`);
+    where.push(`l.tags LIKE ?${args.length}`);
   }
   const { results } = await c.env.DB.prepare(
-    `SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${where.join(" AND ")} ORDER BY ${SORTS[sort]} LIMIT ? OFFSET ?`
+    `SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${where.join(" AND ")} ORDER BY ${SORTS[sort]} LIMIT ?${args.length + 1} OFFSET ?${args.length + 2}`
   )
     .bind(...args, per + 1, (pageNo - 1) * per)
     .all();
+  // Shop fronts that match the search are shown above the items, on the first page of a search across the whole site.
+  const shops: any[] = words.length && !opts.categorySlug && !tag && pageNo === 1
+    ? (await c.env.DB.prepare(
+        `SELECT s.name, s.slug, s.tagline, s.location, s.logo_key, (SELECT COUNT(*) FROM listings l WHERE l.shop_id = s.id AND l.status = 'active') AS n
+         FROM shops s WHERE ${SHOP_LIVE_SQL} AND ${perWord(SHOP_WORD_SQL, words.length, 0).join(" AND ")} ORDER BY s.name LIMIT 8`
+      ).bind(...words.map(likeArg)).all()).results as any[]
+    : [];
   const items = results as CardListing[];
   const hasMore = items.length > per;
   const base = new URLSearchParams();
@@ -129,7 +153,23 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
           <noscript><button class="btn small">Sort</button></noscript>
         </form>
       </div>
-      <Grid items={items.slice(0, per)} empty={q || tag ? "No items match your search." : "No items in this category yet."} />
+      {shops.length > 0 && (
+        <section class="search-shops">
+          <h2>Makers</h2>
+          <div class="shop-row">
+            {shops.map((s) => (
+              <a class="shop-tile" href={`/shop/${s.slug}`}>
+                <ShopMark name={s.name} logo={s.logo_key} />
+                <b>{s.name}</b>
+                <span>{s.tagline}</span>
+                <small>{s.location && `${s.location} · `}{s.n} item{s.n === 1 ? "" : "s"}</small>
+              </a>
+            ))}
+          </div>
+          <h2>Items</h2>
+        </section>
+      )}
+      <Grid items={items.slice(0, per)} empty={shops.length ? "No items match your search, but the makers above do." : q || tag ? "No items match your search." : "No items in this category yet."} />
       <div class="pager">
         {pageNo > 1 && <a class="btn ghost" href={link(pageNo - 1)}>Previous</a>}
         {hasMore && <a class="btn ghost" href={link(pageNo + 1)}>Next</a>}
