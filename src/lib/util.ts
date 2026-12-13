@@ -20,6 +20,8 @@ export type Env = {
   /** Sign in with Google / Facebook / Apple. Each is offered only when its values are set (as secrets). */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Comma-separated sign-in providers to switch off without deleting their keys, e.g. "facebook". */
+  SIGN_IN_OFF?: string;
   FACEBOOK_APP_ID?: string;
   FACEBOOK_APP_SECRET?: string;
   APPLE_CLIENT_ID?: string; // the Services ID

@@ -18,7 +18,10 @@ type Profile = { subject: string; email: string; verified: boolean; name: string
 
 const NAMES: Record<Provider, string> = { google: "Google", facebook: "Facebook", apple: "Apple" };
 
+/** Providers switched off in wrangler.jsonc (SIGN_IN_OFF), even though their keys are still stored. */
+const switchedOff = (env: Env, p: Provider) => (env.SIGN_IN_OFF ?? "").toLowerCase().split(/[s,]+/).includes(p);
 const configured = (env: Env, p: Provider) =>
+  switchedOff(env, p) ? false :
   p === "google" ? !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) :
   p === "facebook" ? !!(env.FACEBOOK_APP_ID && env.FACEBOOK_APP_SECRET) :
   !!(env.APPLE_CLIENT_ID && env.APPLE_TEAM_ID && env.APPLE_KEY_ID && env.APPLE_PRIVATE_KEY);
