@@ -35,9 +35,14 @@ export type CartGroup = {
   discount_code: string | null;
   discount_note: string | null;
   total_pence: number;
+  /** The shop offers collection in person. */
+  collection_available: boolean;
+  collection_info: string;
+  /** The buyer has chosen to collect this shop's items, so there is no postage. */
+  collect: boolean;
 };
 
-export type Cart = { groups: CartGroup[]; total_pence: number; count: number };
+export type Cart = { groups: CartGroup[]; total_pence: number; count: number; /** Nothing in the basket is being posted. */ all_collect: boolean };
 
 /**
  * Build the basket from the database, priced at current prices.
@@ -47,12 +52,12 @@ export type Cart = { groups: CartGroup[]; total_pence: number; count: number };
  * "each extra item" postage, which is nothing unless the seller has set one.
  */
 export async function loadCart(db: D1Database, cartId: string | null): Promise<Cart> {
-  if (!cartId) return { groups: [], total_pence: 0, count: 0 };
+  if (!cartId) return { groups: [], total_pence: 0, count: 0, all_collect: false };
   const { results } = await db
     .prepare(
       `SELECT ci.id AS item_id, ci.listing_id, ci.variation_id, ci.choices, ci.quantity, l.title, l.variation_label,
               COALESCE(v.stock, l.stock) AS stock, l.price_pence, l.sale_price_pence, v.price_pence AS v_price, v.name AS v_name, COALESCE(NULLIF(v.sku, ''), l.sku) AS sku, l.postage_pence, l.postage_extra_pence,
-              s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
+              s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug, s.collection_enabled, s.collection_info,
               (SELECT r2_key FROM listing_images i WHERE i.listing_id = l.id ORDER BY position, id LIMIT 1) AS image_key
        FROM cart_items ci JOIN listings l ON l.id = ci.listing_id JOIN shops s ON s.id = l.shop_id
        LEFT JOIN listing_variations v ON v.id = ci.variation_id AND v.listing_id = l.id
@@ -72,6 +77,7 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
     .bind(cartId)
     .all<any>();
   const codeByShop = new Map<number, any>(codes.results.map((r) => [r.shop_id, r]));
+  const collecting = new Set((await db.prepare("SELECT shop_id FROM cart_collect WHERE cart_id = ?").bind(cartId).all<{ shop_id: number }>()).results.map((r) => r.shop_id));
 
   const groups = new Map<number, CartGroup>();
   for (const r of results) {
@@ -80,7 +86,7 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
     const options: [string, string][] = [...(r.v_name ? [[r.variation_label || "Option", r.v_name] as [string, string]] : []), ...parseChoices(r.choices)];
     let g = groups.get(r.shop_id);
     if (!g) {
-      g = { shop_id: r.shop_id, shop_name: r.shop_name, shop_slug: r.shop_slug, lines: [], items_pence: 0, postage_pence: 0, discount_pence: 0, discount_code: null, discount_note: null, total_pence: 0 };
+      g = { shop_id: r.shop_id, shop_name: r.shop_name, shop_slug: r.shop_slug, lines: [], items_pence: 0, postage_pence: 0, discount_pence: 0, discount_code: null, discount_note: null, total_pence: 0, collection_available: !!r.collection_enabled, collection_info: r.collection_info ?? "", collect: !!r.collection_enabled && collecting.has(r.shop_id) };
       groups.set(r.shop_id, g);
     }
     g.lines.push({ item_id: r.item_id, variation_id: r.variation_id, options, options_text: optionsText(options), sku: r.sku ?? "", listing_id: r.listing_id, title: r.title, quantity, stock: r.stock, unit_pence: unit, line_pence: unit * quantity, postage_pence: r.postage_pence, postage_extra_pence: r.postage_extra_pence ?? 0, image_key: r.image_key });
@@ -91,7 +97,7 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
   let total = 0;
   let count = 0;
   for (const g of groups.values()) {
-    g.postage_pence = parcelPostage(g.lines);
+    g.postage_pence = g.collect ? 0 : parcelPostage(g.lines);
     const d = codeByShop.get(g.shop_id);
     if (d) {
       if (!d.code || !d.active) g.discount_note = "That code is not valid for this shop.";
@@ -106,7 +112,7 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
     total += g.total_pence;
     count += g.lines.reduce((n, l) => n + l.quantity, 0);
   }
-  return { groups: [...groups.values()], total_pence: total, count };
+  return { groups: [...groups.values()], total_pence: total, count, all_collect: groups.size > 0 && [...groups.values()].every((g) => g.collect) };
 }
 
 /** Postage for one shop's parcel: the dearest item in full, plus the extra-item rate for everything else. */
@@ -147,6 +153,7 @@ export async function markOrderPaid(env: Env, orderId: number, paymentRef: strin
   if (order?.cart_id) {
     batch.push(db.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(order.cart_id));
     batch.push(db.prepare("DELETE FROM cart_discounts WHERE cart_id = ?").bind(order.cart_id));
+    batch.push(db.prepare("DELETE FROM cart_collect WHERE cart_id = ?").bind(order.cart_id));
   }
   await db.batch(batch);
   return true;

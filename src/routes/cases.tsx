@@ -146,7 +146,7 @@ const NewCaseForm = ({ so, error, v }: { so: any; error?: string; v?: Record<str
             .filter(([, r]) => !r.needsDispatch || so.status === "dispatched")
             .map(([key, r]) => <option value={key} selected={v?.reason === key}>{r.label}</option>)}
         </select>
-        {so.status !== "dispatched" && <small>This order has not been posted yet, so returns and damage reports are not available.</small>}
+        {so.status !== "dispatched" && <small>This order has not been posted or collected yet, so returns and damage reports are not available.</small>}
       </label>
       <label class="field">
         <span>What would you like to happen?</span>

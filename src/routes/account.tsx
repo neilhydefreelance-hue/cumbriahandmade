@@ -75,7 +75,7 @@ app.get("/account/orders/:id", async (c) => {
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND buyer_id = ?").bind(id, user.id).first<any>();
   if (!order) return c.notFound();
   const { results: items } = await c.env.DB.prepare(
-    `SELECT oi.id, oi.title, oi.options, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at,
+    `SELECT oi.id, oi.title, oi.options, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at, so.collection, s.collection_info,
             so.postage_pence, so.discount_pence, so.total_pence AS so_total, s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
             r.rating AS my_rating, r.body AS my_review,
             (SELECT k.id FROM cases k WHERE k.shop_order_id = so.id AND k.status != 'closed') AS case_id
@@ -94,14 +94,20 @@ app.get("/account/orders/:id", async (c) => {
     <>
       <h1>Order {orderNo(id)} <StatusTag s={order.status} /></h1>
       <p class="muted">
-        Placed {fmtDate(order.created_at)} · Total {gbp(order.total_pence)} · Delivering to {order.ship_name}, {order.ship_line1}, {order.ship_city}, {order.ship_postcode}
+        Placed {fmtDate(order.created_at)} · Total {gbp(order.total_pence)} · {order.ship_line1 ? <>Delivering to {order.ship_name}, {order.ship_line1}, {order.ship_city}, {order.ship_postcode}</> : <>For collection by {order.ship_name}</>}
       </p>
       {[...groups.values()].map((g) => (
         <div class="panel">
           <h2>
             <a href={`/shop/${g[0].shop_slug}`}>{g[0].shop_name}</a> <StatusTag s={g[0].so_status} />
           </h2>
-          {g[0].so_status === "dispatched" && (
+          {g[0].collection ? (
+            g[0].so_status === "dispatched" ? (
+              <p>Collected {fmtDate(g[0].dispatched_at)}</p>
+            ) : (
+              <div class="collect-note"><b>You are collecting these in person</b>{g[0].collection_info && <span>{g[0].collection_info}</span>}<small class="muted">Message {g[0].shop_name} below to arrange a time. Nothing will be posted.</small></div>
+            )
+          ) : g[0].so_status === "dispatched" && (
             <p>Posted {fmtDate(g[0].dispatched_at)}{g[0].tracking && <> · Tracking: <b>{g[0].tracking}</b></>}</p>
           )}
           {g.map((it) => (

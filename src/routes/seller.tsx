@@ -864,7 +864,7 @@ app.post("/seller/listings/:id/delete", async (c) => {
 
 app.get("/seller/orders", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT so.id, so.status, so.total_pence, o.created_at, o.ship_name,
+    `SELECT so.id, so.status, so.total_pence, so.collection, o.created_at, o.ship_name,
        (SELECT GROUP_CONCAT(oi.quantity || ' × ' || oi.title, ', ') FROM order_items oi WHERE oi.shop_order_id = so.id) AS titles
      FROM shop_orders so JOIN orders o ON o.id = so.order_id
      WHERE so.shop_id = ? AND so.status IN ('paid','dispatched') ORDER BY (so.status = 'paid') DESC, so.id DESC LIMIT 100`
@@ -882,7 +882,7 @@ app.get("/seller/orders", async (c) => {
         <a class="row-link" href={`/seller/orders/${o.id}`}>
           <span><b>{orderNo(o.id)}</b> · {fmtDate(o.created_at)}</span>
           <span class="grow muted">{o.titles} · {o.ship_name}</span>
-          {o.status === "paid" ? <span class="tag warn">to post</span> : <StatusTag s={o.status} />}
+          {o.status === "paid" ? <span class="tag warn">{o.collection ? "to be collected" : "to post"}</span> : o.collection ? <span class="tag good">collected</span> : <StatusTag s={o.status} />}
           <b>{gbp(o.total_pence)}</b>
         </a>
       ))}
@@ -907,7 +907,7 @@ app.get("/seller/orders/:id", async (c) => {
     "/seller/orders",
     <>
       <p><a href="/seller/orders">← All orders</a></p>
-      <h1>Order {orderNo(id)} {so.status === "paid" ? <span class="tag warn">to post</span> : <StatusTag s={so.status} />}</h1>
+      <h1>Order {orderNo(id)} {so.status === "paid" ? <span class="tag warn">{so.collection ? "to be collected" : "to post"}</span> : so.collection ? <span class="tag good">collected</span> : <StatusTag s={so.status} />}</h1>
       <div class="two-col">
         <div class="panel">
           <h2>Items</h2>
@@ -915,10 +915,26 @@ app.get("/seller/orders/:id", async (c) => {
             <div class="line"><div class="line-main"><span>{it.title}</span>{it.options && <span class="chosen">{it.options}</span>}{it.sku && <span class="chosen">SKU: {it.sku}</span>}<span class="muted">{it.quantity} × {gbp(it.unit_pence)}</span></div><b>{gbp(it.unit_pence * it.quantity)}</b></div>
           ))}
           <p class="muted">
-            Postage {gbp(so.postage_pence)}{so.discount_pence > 0 && <> · Discount {so.discount_code} −{gbp(so.discount_pence)}</>}
+            {so.collection ? "Collection in person, no postage" : <>Postage {gbp(so.postage_pence)}</>}{so.discount_pence > 0 && <> · Discount {so.discount_code} −{gbp(so.discount_pence)}</>}
           </p>
           <p><b>Total paid by buyer: {gbp(so.total_pence)}</b></p>
         </div>
+        {so.collection ? (
+        <div class="panel">
+          <h2>To be collected</h2>
+          <p><b>{so.ship_name}</b> will collect this order in person. Do not post it.</p>
+          <p class="muted">Ordered {fmtDate(so.created_at)} by {so.buyer_name}</p>
+          <form method="post" action={`/seller/orders/${id}/message`}><button class="btn ghost small">Message the buyer</button></form>
+          {so.status === "paid" ? (
+            <form method="post" action={`/seller/orders/${id}/dispatch`} class="form">
+              <p class="muted">Arrange a time with the buyer by message. Once they have their items, mark the order as collected.</p>
+              <button class="btn">Mark as collected</button>
+            </form>
+          ) : (
+            <p>Collected {fmtDate(so.dispatched_at)}</p>
+          )}
+        </div>
+        ) : (
         <div class="panel">
           <h2>Post to</h2>
           <address>
@@ -934,6 +950,7 @@ app.get("/seller/orders/:id", async (c) => {
             <p>Posted {fmtDate(so.dispatched_at)}{so.tracking && <> · Tracking: <b>{so.tracking}</b></>}</p>
           )}
         </div>
+        )}
       </div>
     </>
   );
@@ -942,11 +959,24 @@ app.get("/seller/orders/:id", async (c) => {
 app.post("/seller/orders/:id/dispatch", async (c) => {
   const id = int(c.req.param("id"));
   const tracking = str((await c.req.parseBody()).tracking, 60);
-  const res = await c.env.DB.prepare("UPDATE shop_orders SET status = 'dispatched', tracking = ?, dispatched_at = datetime('now') WHERE id = ? AND shop_id = ? AND status = 'paid'")
+  // A collected order has no tracking number; it shares the "dispatched" state so reviews and returns work the same way.
+  const res = await c.env.DB.prepare("UPDATE shop_orders SET status = 'dispatched', tracking = CASE WHEN collection = 1 THEN '' ELSE ? END, dispatched_at = datetime('now') WHERE id = ? AND shop_id = ? AND status = 'paid' RETURNING collection")
     .bind(tracking, id, c.get("shop")!.id)
-    .run();
-  if (res.meta.changes) setFlash(c, "ok", "Order marked as posted.");
+    .first<{ collection: number }>();
+  if (res) setFlash(c, "ok", res.collection ? "Order marked as collected." : "Order marked as posted.");
   return c.redirect(`/seller/orders/${id}`);
+});
+
+/** Open the conversation with the buyer of one of this shop's orders, for example to arrange a collection. */
+app.post("/seller/orders/:id/message", async (c) => {
+  const id = int(c.req.param("id"));
+  const shop = c.get("shop")!;
+  const so = await c.env.DB.prepare("SELECT o.buyer_id FROM shop_orders so JOIN orders o ON o.id = so.order_id WHERE so.id = ? AND so.shop_id = ? AND so.status IN ('paid','dispatched')").bind(id, shop.id).first<{ buyer_id: number }>();
+  if (!so) return c.notFound();
+  if (so.buyer_id === c.get("user")!.id) return c.redirect(`/seller/orders/${id}`);
+  await c.env.DB.prepare("INSERT OR IGNORE INTO conversations (buyer_id, shop_id, listing_id) VALUES (?, ?, NULL)").bind(so.buyer_id, shop.id).run();
+  const cv = await c.env.DB.prepare("SELECT id FROM conversations WHERE buyer_id = ? AND shop_id = ?").bind(so.buyer_id, shop.id).first<{ id: number }>();
+  return c.redirect(`/messages/${cv!.id}`);
 });
 
 // ---------- Reviews ----------
@@ -1111,6 +1141,11 @@ app.get("/seller/settings", (c) => {
           <Field label="Delivery information (optional)" name="delivery_info" value={shop.delivery_info} rows={4} maxlength={1500} hint="Shown on your shop page. For example which carrier you use, how long delivery usually takes, how items are packed, or whether buyers can collect." />
         </div>
         <div class="panel">
+          <h2>Collection in person</h2>
+          <label class="check"><input type="checkbox" name="collection_enabled" value="1" checked={!!shop.collection_enabled} /> Let buyers collect their order from me instead of having it posted</label>
+          <Field label="Where and when can buyers collect?" name="collection_info" value={shop.collection_info} rows={3} maxlength={500} hint="Shown to buyers in their basket and on your shop page. Give the town or area and when you are usually available, for example “Collect from my workshop in Keswick, weekday afternoons by arrangement”. Buyers who choose collection pay no postage and message you to arrange a time. Do not put your full home address here: share it in a message once someone has ordered." />
+        </div>
+        <div class="panel">
           <h2>Contact email (optional)</h2>
           <Field label="Email address for customers" name="contact_email" type="email" value={shop.contact_email} maxlength={200} placeholder="hello@yourshop.co.uk" hint="Shown publicly on your shop page as an “Email the maker” link, so anyone can see it. Leave empty to be contacted only through messages on this site." />
         </div>
@@ -1134,6 +1169,8 @@ app.post("/seller/settings", async (c) => {
   const contactEmail = str(f.contact_email, 200).toLowerCase();
   const daysRaw = str(f.dispatch_days, 4);
   const dispatchDays = daysRaw ? int(daysRaw) : null;
+  const collectionOn = f.collection_enabled === "1";
+  const collectionInfo = str(f.collection_info, 500);
   const social: Record<string, string> = {};
   let badLink = "";
   for (const p of SOCIAL_PLATFORMS) {
@@ -1144,10 +1181,11 @@ app.post("/seller/settings", async (c) => {
   if (!name || !tagline) setFlash(c, "err", "Your shop needs a name and a one-line description.");
   else if (contactEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactEmail)) setFlash(c, "err", "The contact email does not look like an email address. Nothing was saved.");
   else if (dispatchDays !== null && !(dispatchDays >= 1 && dispatchDays <= 60)) setFlash(c, "err", "The number of days to post an order should be between 1 and 60. Nothing was saved.");
+  else if (collectionOn && !collectionInfo) setFlash(c, "err", "To offer collection, please say where and when buyers can collect. Nothing was saved.");
   else if (badLink) setFlash(c, "err", `The ${badLink} link does not look right. Paste the link to your page, or type your @name. Nothing was saved.`);
   else {
-    await c.env.DB.prepare("UPDATE shops SET name = ?, tagline = ?, location = ?, description = ?, contact_email = ?, social_json = ?, dispatch_days = ?, delivery_info = ? WHERE id = ?")
-      .bind(name, tagline, str(f.location, 60), str(f.description, 3000), contactEmail, Object.keys(social).length ? JSON.stringify(social) : "", dispatchDays, str(f.delivery_info, 1500), c.get("shop")!.id)
+    await c.env.DB.prepare("UPDATE shops SET name = ?, tagline = ?, location = ?, description = ?, contact_email = ?, social_json = ?, dispatch_days = ?, delivery_info = ?, collection_enabled = ?, collection_info = ? WHERE id = ?")
+      .bind(name, tagline, str(f.location, 60), str(f.description, 3000), contactEmail, Object.keys(social).length ? JSON.stringify(social) : "", dispatchDays, str(f.delivery_info, 1500), collectionOn ? 1 : 0, collectionInfo, c.get("shop")!.id)
       .run();
     setFlash(c, "ok", "Shop settings saved.");
   }

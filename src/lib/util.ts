@@ -46,6 +46,10 @@ export type Shop = {
   status: "pending" | "approved" | "rejected" | "suspended";
   admin_note: string;
   subscription_status: string;
+  /** 1 when buyers may collect their order in person instead of having it posted. */
+  collection_enabled: number;
+  /** Where and when to collect, written by the seller. */
+  collection_info: string;
   /** Membership plan key, see lib/plans.ts. */
   plan: string;
   trial_ends_at: string | null;

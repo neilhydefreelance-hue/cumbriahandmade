@@ -209,6 +209,7 @@ app.get("/item/:id", async (c) => {
             {l.postage_pence ? `+ ${gbp(l.postage_pence)} UK postage` : "Free UK postage"}
             {l.postage_extra_pence > 0 && `, then ${gbp(l.postage_extra_pence)} for each extra item`}
             {shop.dispatch_days && <><br />Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</>}
+            {!!shop.collection_enabled && <><br />Or collect in person, with no postage to pay</>}
           </p>
           {inStock ? (
             <form method="post" action="/basket/add" class="buy-form">
@@ -402,6 +403,7 @@ app.get("/shop/:slug", async (c) => {
         <h2>Postage and delivery</h2>
         {shop.dispatch_days && <p><b>Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</b> of your order.</p>}
         {shop.delivery_info && <div class="prose">{shop.delivery_info.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
+        {!!shop.collection_enabled && <p><b>Collection in person is available</b>, with no postage to pay. {shop.collection_info} Choose collection in your basket, then message the maker to arrange a time.</p>}
         <p class="muted">Postage to UK addresses is shown on each item. If you buy several items from this shop they are sent together: you pay full postage on one item, and only the “each extra item” rate, if there is one, on the rest.</p>
       </section>
       {reviews.results.length > 0 && (

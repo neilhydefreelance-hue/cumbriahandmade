@@ -95,6 +95,18 @@ app.post("/basket/discount", async (c) => {
   return c.redirect("/basket");
 });
 
+app.post("/basket/collection", async (c) => {
+  const f = await c.req.parseBody();
+  const cartId = c.get("cartId");
+  const shopId = int(f.shop_id);
+  if (cartId && Number.isFinite(shopId)) {
+    const offers = await c.env.DB.prepare("SELECT 1 AS x FROM shops WHERE id = ? AND collection_enabled = 1").bind(shopId).first();
+    if (f.collect === "1" && offers) await c.env.DB.prepare("INSERT OR IGNORE INTO cart_collect (cart_id, shop_id) VALUES (?, ?)").bind(cartId, shopId).run();
+    else await c.env.DB.prepare("DELETE FROM cart_collect WHERE cart_id = ? AND shop_id = ?").bind(cartId, shopId).run();
+  }
+  return c.redirect("/basket");
+});
+
 const Summary = ({ cart }: { cart: Cart }) => (
   <aside class="summary">
     <h2>Order summary</h2>
@@ -103,7 +115,7 @@ const Summary = ({ cart }: { cart: Cart }) => (
         <b>{g.shop_name}</b>
         <div><span>Items</span><span>{gbp(g.items_pence)}</span></div>
         {g.discount_pence > 0 && <div><span>Discount ({g.discount_code})</span><span>−{gbp(g.discount_pence)}</span></div>}
-        <div><span>Postage</span><span>{g.postage_pence ? gbp(g.postage_pence) : "Free"}</span></div>
+        {g.collect ? <div><span>Collection in person</span><span>Free</span></div> : <div><span>Postage</span><span>{g.postage_pence ? gbp(g.postage_pence) : "Free"}</span></div>}
       </div>
     ))}
     <div class="sum-total"><span>Total</span><span>{gbp(cart.total_pence)}</span></div>
@@ -156,6 +168,16 @@ app.get("/basket", async (c) => {
                 {g.discount_code && <span class="tag good">{g.discount_code} applied</span>}
                 {g.discount_note && <span class="tag bad">{g.discount_note}</span>}
               </form>
+              {g.collection_available && (
+                <form method="post" action="/basket/collection" class="collect-choice">
+                  <input type="hidden" name="shop_id" value={g.shop_id} />
+                  <b>How would you like to get these?</b>
+                  <label class="check"><input type="radio" name="collect" value="0" checked={!g.collect} onchange="this.form.submit()" /> Post them to me</label>
+                  <label class="check"><input type="radio" name="collect" value="1" checked={g.collect} onchange="this.form.submit()" /> Collect in person (no postage)</label>
+                  <small class="muted">{g.collection_info}</small>
+                  <noscript><button class="btn small ghost">Update</button></noscript>
+                </form>
+              )}
             </div>
           ))}
         </div>
@@ -182,12 +204,26 @@ app.get("/checkout", requireUser, async (c) => {
       <h1>Checkout</h1>
       <div class="two-col">
         <form method="post" action="/checkout" class="form panel">
-          <h2>Delivery address (UK only)</h2>
-          <Field label="Full name" name="ship_name" value={a.name ?? user.name} required autocomplete="name" maxlength={100} />
-          <Field label="Address line 1" name="ship_line1" value={a.line1} required autocomplete="address-line1" maxlength={120} />
-          <Field label="Address line 2 (optional)" name="ship_line2" value={a.line2} autocomplete="address-line2" maxlength={120} />
-          <Field label="Town or city" name="ship_city" value={a.city} required autocomplete="address-level2" maxlength={80} />
-          <Field label="Postcode" name="ship_postcode" value={a.postcode} required autocomplete="postal-code" maxlength={10} />
+          {cart.all_collect ? (
+            <>
+              <h2>Your name</h2>
+              <p class="muted">You are collecting this order in person, so we do not need a delivery address. The maker is given your name so they know who is collecting.</p>
+              <Field label="Full name" name="ship_name" value={a.name ?? user.name} required autocomplete="name" maxlength={100} />
+            </>
+          ) : (
+            <>
+              <h2>Delivery address (UK only)</h2>
+              {cart.groups.some((g) => g.collect) && <p class="muted">Items from {cart.groups.filter((g) => g.collect).map((g) => g.shop_name).join(" and ")} are for collection. Your address is only given to the makers who are posting to you.</p>}
+              <Field label="Full name" name="ship_name" value={a.name ?? user.name} required autocomplete="name" maxlength={100} />
+              <Field label="Address line 1" name="ship_line1" value={a.line1} required autocomplete="address-line1" maxlength={120} />
+              <Field label="Address line 2 (optional)" name="ship_line2" value={a.line2} autocomplete="address-line2" maxlength={120} />
+              <Field label="Town or city" name="ship_city" value={a.city} required autocomplete="address-level2" maxlength={80} />
+              <Field label="Postcode" name="ship_postcode" value={a.postcode} required autocomplete="postal-code" maxlength={10} />
+            </>
+          )}
+          {cart.groups.filter((g) => g.collect).map((g) => (
+            <div class="collect-note"><b>Collecting from {g.shop_name}</b><span>{g.collection_info}</span><small class="muted">After you pay, message the maker from your order page to arrange a time.</small></div>
+          ))}
           {canPay ? (
             <button class="btn block">{demoMode(c.env) ? `Pay ${gbp(cart.total_pence)} (demo payment)` : `Continue to payment · ${gbp(cart.total_pence)}`}</button>
           ) : (
@@ -213,13 +249,16 @@ app.post("/checkout", requireUser, async (c) => {
     return c.redirect("/checkout");
   }
   const f = await c.req.parseBody();
-  const ship = { name: str(f.ship_name, 100), line1: str(f.ship_line1, 120), line2: str(f.ship_line2, 120), city: str(f.ship_city, 80), postcode: str(f.ship_postcode, 10).toUpperCase() };
-  if (!ship.name || !ship.line1 || !ship.city || !UK_POSTCODE.test(ship.postcode)) {
-    setFlash(c, "err", "Please fill in your full UK delivery address with a valid postcode.");
+  // An order that is all for collection needs only a name; no address is asked for or kept.
+  const ship = cart.all_collect
+    ? { name: str(f.ship_name, 100), line1: "", line2: "", city: "", postcode: "" }
+    : { name: str(f.ship_name, 100), line1: str(f.ship_line1, 120), line2: str(f.ship_line2, 120), city: str(f.ship_city, 80), postcode: str(f.ship_postcode, 10).toUpperCase() };
+  if (cart.all_collect ? !ship.name : !ship.name || !ship.line1 || !ship.city || !UK_POSTCODE.test(ship.postcode)) {
+    setFlash(c, "err", cart.all_collect ? "Please give your name." : "Please fill in your full UK delivery address with a valid postcode.");
     return c.redirect("/checkout");
   }
   const db = c.env.DB;
-  await db.prepare("UPDATE users SET address_json = ? WHERE id = ?").bind(JSON.stringify(ship), user.id).run();
+  if (!cart.all_collect) await db.prepare("UPDATE users SET address_json = ? WHERE id = ?").bind(JSON.stringify(ship), user.id).run();
 
   const order = await db
     .prepare("INSERT INTO orders (buyer_id, cart_id, total_pence, payment_provider, ship_name, ship_line1, ship_line2, ship_city, ship_postcode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -228,8 +267,8 @@ app.post("/checkout", requireUser, async (c) => {
   const orderId = order.meta.last_row_id as number;
   for (const g of cart.groups) {
     const so = await db
-      .prepare("INSERT INTO shop_orders (order_id, shop_id, items_pence, discount_pence, discount_code, postage_pence, total_pence) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(orderId, g.shop_id, g.items_pence, g.discount_pence, g.discount_code, g.postage_pence, g.total_pence)
+      .prepare("INSERT INTO shop_orders (order_id, shop_id, items_pence, discount_pence, discount_code, postage_pence, total_pence, collection) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(orderId, g.shop_id, g.items_pence, g.discount_pence, g.discount_code, g.postage_pence, g.total_pence, g.collect ? 1 : 0)
       .run();
     await db.batch(
       g.lines.map((l) =>
@@ -265,7 +304,7 @@ app.post("/checkout", requireUser, async (c) => {
               price_data: {
                 currency: "gbp",
                 unit_amount: g.total_pence,
-                product_data: { name: `${g.shop_name}: ${g.lines.map((l) => `${l.quantity} × ${l.title}`).join(", ").slice(0, 200)}`, description: "Includes postage" },
+                product_data: { name: `${g.shop_name}: ${g.lines.map((l) => `${l.quantity} × ${l.title}`).join(", ").slice(0, 200)}`, description: g.collect ? "Collection in person" : "Includes postage" },
               },
             },
           ])
@@ -307,7 +346,7 @@ app.get("/checkout/done/:id", requireUser, async (c) => {
       {order.status === "paid" ? (
         <>
           <h1>Thank you for your order</h1>
-          <p>Order <b>{orderNo(order.id)}</b> for {gbp(order.total_pence)} is confirmed. Your makers have been told and will post your items soon.</p>
+          <p>Order <b>{orderNo(order.id)}</b> for {gbp(order.total_pence)} is confirmed. Your makers have been told and will get your items ready. If you chose to collect any of them, message the maker from your order page to arrange a time.</p>
         </>
       ) : (
         <>
