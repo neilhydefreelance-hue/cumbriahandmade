@@ -4,6 +4,7 @@ import { SHOP_LIVE_SQL, demoMode, gbp, int, orderNo, setFlash, str, stripeReady 
 import { ensureCart, requireUser } from "../lib/auth";
 import { loadCart, markOrderPaid, transferToSellers, type Cart } from "../lib/orders";
 import { stripe, StripeError } from "../lib/stripe";
+import { MAX_OPTION_TEXT, parseOptions } from "../lib/options";
 import { Field, Img, page } from "../views/layout";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -13,10 +14,10 @@ app.post("/basket/add", async (c) => {
   const listingId = int(f.listing_id);
   const qty = Math.max(1, Math.min(10, int(f.quantity) || 1));
   const l = await c.env.DB.prepare(
-    `SELECT l.id, l.stock, l.shop_id FROM listings l JOIN shops s ON s.id = l.shop_id WHERE l.id = ? AND l.status = 'active' AND ${SHOP_LIVE_SQL}`
+    `SELECT l.id, l.stock, l.shop_id, l.variation_label, l.options_json FROM listings l JOIN shops s ON s.id = l.shop_id WHERE l.id = ? AND l.status = 'active' AND ${SHOP_LIVE_SQL}`
   )
     .bind(listingId)
-    .first<{ id: number; stock: number; shop_id: number }>();
+    .first<{ id: number; stock: number; shop_id: number; variation_label: string; options_json: string }>();
   if (!l || l.stock < 1) {
     setFlash(c, "err", "Sorry, that item is not available.");
     return c.redirect("/basket");
@@ -25,12 +26,37 @@ app.post("/basket/add", async (c) => {
     setFlash(c, "err", "You cannot buy from your own shop.");
     return c.redirect(`/item/${l.id}`);
   }
+  const back = (msg: string) => { setFlash(c, "err", msg); return c.redirect(`/item/${l.id}`); };
+  // A listing with variations is bought as one of them, with that variation's own stock.
+  const { results: vars } = await c.env.DB.prepare("SELECT id, stock FROM listing_variations WHERE listing_id = ?").bind(l.id).all<{ id: number; stock: number }>();
+  let variationId = 0;
+  let stock = l.stock;
+  if (vars.length) {
+    const v = vars.find((x) => x.id === int(f.variation));
+    if (!v) return back(`Please choose ${(l.variation_label || "an option").toLowerCase()}.`);
+    if (v.stock < 1) return back("Sorry, that choice is sold out.");
+    variationId = v.id;
+    stock = v.stock;
+  }
+  // Custom options: a pick from the seller's list, or the buyer's own words.
+  const pairs: [string, string][] = [];
+  const opts = parseOptions(l.options_json);
+  for (let i = 0; i < opts.length; i++) {
+    const o = opts[i];
+    let val = str(f[`opt_${i}`], MAX_OPTION_TEXT);
+    if (o.kind === "choice" && !o.choices.includes(val)) val = "";
+    if (!val) {
+      if (o.required) return back(o.kind === "choice" ? `Please choose: ${o.label}.` : `Please fill in: ${o.label}.`);
+      continue;
+    }
+    pairs.push([o.label, val]);
+  }
   const cartId = ensureCart(c);
   await c.env.DB.prepare(
-    `INSERT INTO cart_items (cart_id, listing_id, quantity) VALUES (?1, ?2, MIN(?3, ?4))
-     ON CONFLICT (cart_id, listing_id) DO UPDATE SET quantity = MIN(quantity + ?3, ?4), updated_at = datetime('now')`
+    `INSERT INTO cart_items (cart_id, listing_id, variation_id, choices, quantity) VALUES (?1, ?2, ?5, ?6, MIN(?3, ?4))
+     ON CONFLICT (cart_id, listing_id, variation_id, choices) DO UPDATE SET quantity = MIN(quantity + ?3, ?4), updated_at = datetime('now')`
   )
-    .bind(cartId, l.id, qty, l.stock)
+    .bind(cartId, l.id, qty, stock, variationId, pairs.length ? JSON.stringify(pairs) : "")
     .run();
   setFlash(c, "ok", "Added to your basket.");
   return c.redirect("/basket");
@@ -39,15 +65,19 @@ app.post("/basket/add", async (c) => {
 app.post("/basket/update", async (c) => {
   const f = await c.req.parseBody();
   const cartId = c.get("cartId");
+  // A basket line is named by its own id; listing_id still works and covers every line of that listing.
+  const itemId = int(f.item_id);
   const listingId = int(f.listing_id);
   const qty = int(f.quantity);
-  if (cartId && Number.isFinite(listingId)) {
-    if (!qty || qty < 1) await c.env.DB.prepare("DELETE FROM cart_items WHERE cart_id = ? AND listing_id = ?").bind(cartId, listingId).run();
+  const [col, key] = Number.isFinite(itemId) ? ["id", itemId] : ["listing_id", listingId];
+  if (cartId && Number.isFinite(key)) {
+    if (!qty || qty < 1) await c.env.DB.prepare(`DELETE FROM cart_items WHERE cart_id = ? AND ${col} = ?`).bind(cartId, key).run();
     else
       await c.env.DB.prepare(
-        "UPDATE cart_items SET quantity = MIN(?, (SELECT stock FROM listings WHERE id = ?2)), updated_at = datetime('now') WHERE cart_id = ?3 AND listing_id = ?2"
+        `UPDATE cart_items SET quantity = MIN(?1, COALESCE((SELECT stock FROM listing_variations WHERE id = cart_items.variation_id), (SELECT stock FROM listings WHERE id = cart_items.listing_id))),
+           updated_at = datetime('now') WHERE cart_id = ?2 AND ${col} = ?3`
       )
-        .bind(Math.min(qty, 10), listingId, cartId)
+        .bind(Math.min(qty, 10), cartId, key)
         .run();
   }
   return c.redirect("/basket");
@@ -99,10 +129,11 @@ app.get("/basket", async (c) => {
                   <Img k={l.image_key} alt={l.title} cls="line-img" />
                   <div class="line-main">
                     <a href={`/item/${l.listing_id}`}>{l.title}</a>
+                    {l.options_text && <span class="chosen">{l.options_text}</span>}
                     <span class="muted">{gbp(l.unit_pence)} each</span>
                   </div>
                   <form method="post" action="/basket/update" class="inline">
-                    <input type="hidden" name="listing_id" value={l.listing_id} />
+                    <input type="hidden" name="item_id" value={l.item_id} />
                     <select name="quantity" aria-label="Quantity" onchange="this.form.submit()">
                       {Array.from({ length: Math.min(l.stock, 10) }, (_, i) => (
                         <option value={i + 1} selected={i + 1 === l.quantity}>{i + 1}</option>
@@ -112,7 +143,7 @@ app.get("/basket", async (c) => {
                   </form>
                   <b>{gbp(l.line_pence)}</b>
                   <form method="post" action="/basket/update">
-                    <input type="hidden" name="listing_id" value={l.listing_id} />
+                    <input type="hidden" name="item_id" value={l.item_id} />
                     <input type="hidden" name="quantity" value="0" />
                     <button class="link" aria-label={`Remove ${l.title}`}>Remove</button>
                   </form>
@@ -202,7 +233,7 @@ app.post("/checkout", requireUser, async (c) => {
       .run();
     await db.batch(
       g.lines.map((l) =>
-        db.prepare("INSERT INTO order_items (shop_order_id, listing_id, title, unit_pence, quantity) VALUES (?, ?, ?, ?, ?)").bind(so.meta.last_row_id, l.listing_id, l.title, l.unit_pence, l.quantity)
+        db.prepare("INSERT INTO order_items (shop_order_id, listing_id, title, unit_pence, quantity, variation_id, options, sku) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(so.meta.last_row_id, l.listing_id, l.title, l.unit_pence, l.quantity, l.variation_id || null, l.options_text, l.sku)
       )
     );
   }

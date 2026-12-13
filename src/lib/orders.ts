@@ -1,8 +1,17 @@
 import type { Ctx, Env } from "./util";
 import { SHOP_LIVE_SQL } from "./util";
 import { stripe } from "./stripe";
+import { optionsText, parseChoices } from "./options";
 
 export type CartLine = {
+  /** The basket line's own id: one listing can be in the basket several times with different choices. */
+  item_id: number;
+  variation_id: number;
+  /** What the buyer chose, variation first: [label, value] pairs. */
+  options: [string, string][];
+  options_text: string;
+  /** The seller's own stock code: the variation's if it has one, otherwise the listing's. */
+  sku: string;
   listing_id: number;
   title: string;
   quantity: number;
@@ -10,6 +19,8 @@ export type CartLine = {
   unit_pence: number;
   line_pence: number;
   postage_pence: number;
+  /** Postage for this item when it is not the first item in the parcel. */
+  postage_extra_pence: number;
   image_key: string | null;
 };
 
@@ -31,18 +42,23 @@ export type Cart = { groups: CartGroup[]; total_pence: number; count: number };
 /**
  * Build the basket from the database, priced at current prices.
  * Only buyable items are included (active listing, live shop, in stock); quantities are capped at stock.
- * Postage: the highest single postage charge among a shop's items (sellers post one parcel per order).
+ * Postage: sellers post one parcel per order. The item with the highest postage is charged in full;
+ * every other item in that shop's parcel (including further copies of the same item) is charged its
+ * "each extra item" postage, which is nothing unless the seller has set one.
  */
 export async function loadCart(db: D1Database, cartId: string | null): Promise<Cart> {
   if (!cartId) return { groups: [], total_pence: 0, count: 0 };
   const { results } = await db
     .prepare(
-      `SELECT ci.listing_id, ci.quantity, l.title, l.stock, l.price_pence, l.sale_price_pence, l.postage_pence,
+      `SELECT ci.id AS item_id, ci.listing_id, ci.variation_id, ci.choices, ci.quantity, l.title, l.variation_label,
+              COALESCE(v.stock, l.stock) AS stock, l.price_pence, l.sale_price_pence, v.price_pence AS v_price, v.name AS v_name, COALESCE(NULLIF(v.sku, ''), l.sku) AS sku, l.postage_pence, l.postage_extra_pence,
               s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
               (SELECT r2_key FROM listing_images i WHERE i.listing_id = l.id ORDER BY position, id LIMIT 1) AS image_key
        FROM cart_items ci JOIN listings l ON l.id = ci.listing_id JOIN shops s ON s.id = l.shop_id
-       WHERE ci.cart_id = ? AND l.status = 'active' AND l.stock > 0 AND ${SHOP_LIVE_SQL}
-       ORDER BY s.name, ci.updated_at`
+       LEFT JOIN listing_variations v ON v.id = ci.variation_id AND v.listing_id = l.id
+       WHERE ci.cart_id = ? AND l.status = 'active' AND COALESCE(v.stock, l.stock) > 0 AND ${SHOP_LIVE_SQL}
+         AND (v.id IS NOT NULL OR (ci.variation_id = 0 AND NOT EXISTS (SELECT 1 FROM listing_variations x WHERE x.listing_id = l.id)))
+       ORDER BY s.name, ci.updated_at, ci.id`
     )
     .bind(cartId)
     .all<any>();
@@ -60,21 +76,22 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
   const groups = new Map<number, CartGroup>();
   for (const r of results) {
     const quantity = Math.min(r.quantity, r.stock);
-    const unit = r.sale_price_pence && r.sale_price_pence < r.price_pence ? r.sale_price_pence : r.price_pence;
+    const unit = r.v_price ?? (r.sale_price_pence && r.sale_price_pence < r.price_pence ? r.sale_price_pence : r.price_pence);
+    const options: [string, string][] = [...(r.v_name ? [[r.variation_label || "Option", r.v_name] as [string, string]] : []), ...parseChoices(r.choices)];
     let g = groups.get(r.shop_id);
     if (!g) {
       g = { shop_id: r.shop_id, shop_name: r.shop_name, shop_slug: r.shop_slug, lines: [], items_pence: 0, postage_pence: 0, discount_pence: 0, discount_code: null, discount_note: null, total_pence: 0 };
       groups.set(r.shop_id, g);
     }
-    g.lines.push({ listing_id: r.listing_id, title: r.title, quantity, stock: r.stock, unit_pence: unit, line_pence: unit * quantity, postage_pence: r.postage_pence, image_key: r.image_key });
+    g.lines.push({ item_id: r.item_id, variation_id: r.variation_id, options, options_text: optionsText(options), sku: r.sku ?? "", listing_id: r.listing_id, title: r.title, quantity, stock: r.stock, unit_pence: unit, line_pence: unit * quantity, postage_pence: r.postage_pence, postage_extra_pence: r.postage_extra_pence ?? 0, image_key: r.image_key });
     g.items_pence += unit * quantity;
-    g.postage_pence = Math.max(g.postage_pence, r.postage_pence);
   }
 
   const now = new Date().toISOString();
   let total = 0;
   let count = 0;
   for (const g of groups.values()) {
+    g.postage_pence = parcelPostage(g.lines);
     const d = codeByShop.get(g.shop_id);
     if (d) {
       if (!d.code || !d.active) g.discount_note = "That code is not valid for this shop.";
@@ -92,6 +109,14 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
   return { groups: [...groups.values()], total_pence: total, count };
 }
 
+/** Postage for one shop's parcel: the dearest item in full, plus the extra-item rate for everything else. */
+export function parcelPostage(lines: { postage_pence: number; postage_extra_pence: number; quantity: number }[]): number {
+  if (!lines.length) return 0;
+  // Where two items share the highest postage, the one with the higher extra rate is the "first" item, which is cheaper for the buyer.
+  const first = lines.reduce((a, b) => (b.postage_pence > a.postage_pence || (b.postage_pence === a.postage_pence && b.postage_extra_pence > a.postage_extra_pence) ? b : a));
+  return first.postage_pence - first.postage_extra_pence + lines.reduce((n, l) => n + l.postage_extra_pence * l.quantity, 0);
+}
+
 /**
  * Mark an order as paid: reserve stock, flag the seller orders, empty the basket.
  * Safe to call more than once (the status guard makes repeat calls no-ops).
@@ -106,14 +131,15 @@ export async function markOrderPaid(env: Env, orderId: number, paymentRef: strin
 
   const order = await db.prepare("SELECT cart_id FROM orders WHERE id = ?").bind(orderId).first<{ cart_id: string | null }>();
   const items = await db
-    .prepare("SELECT oi.listing_id, oi.quantity FROM order_items oi JOIN shop_orders so ON so.id = oi.shop_order_id WHERE so.order_id = ?")
+    .prepare("SELECT oi.listing_id, oi.variation_id, oi.quantity FROM order_items oi JOIN shop_orders so ON so.id = oi.shop_order_id WHERE so.order_id = ?")
     .bind(orderId)
-    .all<{ listing_id: number | null; quantity: number }>();
+    .all<{ listing_id: number | null; variation_id: number | null; quantity: number }>();
   const shopOrders = await db.prepare("SELECT shop_id, discount_code FROM shop_orders WHERE order_id = ?").bind(orderId).all<{ shop_id: number; discount_code: string | null }>();
 
   const batch: D1PreparedStatement[] = [db.prepare("UPDATE shop_orders SET status = 'paid' WHERE order_id = ? AND status = 'pending'").bind(orderId)];
   for (const it of items.results) {
     if (it.listing_id) batch.push(db.prepare("UPDATE listings SET stock = MAX(stock - ?, 0) WHERE id = ?").bind(it.quantity, it.listing_id));
+    if (it.variation_id) batch.push(db.prepare("UPDATE listing_variations SET stock = MAX(stock - ?, 0) WHERE id = ?").bind(it.quantity, it.variation_id));
   }
   for (const so of shopOrders.results) {
     if (so.discount_code) batch.push(db.prepare("UPDATE discount_codes SET uses = uses + 1 WHERE shop_id = ? AND code = ?").bind(so.shop_id, so.discount_code));

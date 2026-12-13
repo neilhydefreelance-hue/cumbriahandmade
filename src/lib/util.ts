@@ -51,6 +51,10 @@ export type Shop = {
   maker_name: string;
   maker_bio: string;
   maker_photo_key: string | null;
+  contact_email: string;
+  social_json: string;
+  dispatch_days: number | null;
+  delivery_info: string;
 };
 
 export type Vars = { user: User | null; shop: Shop | null; cartId: string | null; cartCount: number; flash: Flash | null };

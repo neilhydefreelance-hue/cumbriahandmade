@@ -311,3 +311,25 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .booking h2 { margin: 0; }
 
 @media (max-width: 800px) { .event-card { grid-template-columns: 1fr; } .event-card img, .event-date-block { width: 100%; } .event-detail { grid-template-columns: 1fr; } .stall-row { grid-template-columns: 1fr 1fr; } .stall-row > label:first-of-type { grid-column: 1 / -1; } }
+
+/* ---------- Listing variations and custom options ---------- */
+.item-options { display: grid; gap: 4px; margin: 14px 0 0; max-width: 380px; }
+.item-options .field { margin-bottom: 8px; }
+.chosen { white-space: pre-line; font-size: .9rem; color: var(--muted); }
+.option-row { display: grid; grid-template-columns: 1.4fr 1fr 1.6fr; gap: 0 14px; padding: 12px 0; border-top: 1px solid var(--line); align-items: start; }
+.option-row > .check { grid-column: 1 / -1; }
+.form .panel h2 { margin-top: 0; }
+@media (max-width: 800px) { .option-row { grid-template-columns: 1fr; } }
+
+/* ---------- Shop contact and social links, favourite makers, listing tags ---------- */
+.shop-actions { display: flex; gap: 10px; flex-wrap: wrap; flex: 0 0 auto !important; min-width: 0 !important; }
+.shop-links { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 18px; }
+.shop-links a, .tag-list a { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); text-decoration: none; font-size: .9rem; }
+.shop-links a:hover, .tag-list a:hover { border-color: var(--green); }
+.shop-theme .shop-links a { border-color: var(--s-accent); color: var(--s-text); background: transparent; }
+.tag-list { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 0; }
+
+/* ---------- Shop postage and delivery ---------- */
+.delivery-info { margin-top: 28px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.delivery-info h2 { margin-top: 0; }
+.shop-theme .delivery-info { background: transparent; border-color: var(--s-accent); }

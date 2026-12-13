@@ -114,6 +114,7 @@ export type CardListing = {
   title: string;
   price_pence: number;
   sale_price_pence: number | null;
+  price_varies?: number;
   stock: number;
   shop_name: string;
   shop_slug: string;
@@ -123,7 +124,7 @@ export type CardListing = {
 };
 
 /** SQL fragment selecting the fields a listing card needs. Alias: l = listings, s = shops. */
-export const CARD_SELECT = `l.id, l.title, l.price_pence, l.sale_price_pence, l.stock, s.name AS shop_name, s.slug AS shop_slug,
+export const CARD_SELECT = `l.id, l.title, l.price_pence, l.sale_price_pence, l.price_varies, l.stock, s.name AS shop_name, s.slug AS shop_slug,
   (SELECT r2_key FROM listing_images i WHERE i.listing_id = l.id ORDER BY position, id LIMIT 1) AS image_key,
   (SELECT AVG(rating) FROM reviews r WHERE r.listing_id = l.id) AS rating,
   (SELECT COUNT(*) FROM reviews r WHERE r.listing_id = l.id) AS review_count`;
@@ -135,8 +136,12 @@ export const Img = ({ k, alt, cls }: { k: string | null; alt: string; cls?: stri
 export const ShopMark = ({ name, logo, big }: { name: string; logo?: string | null; big?: boolean }) =>
   logo ? <img class={`avatar logo ${big ? "big" : ""}`} src={`/img/${logo}`} alt="" loading="lazy" /> : <span class={`avatar ${big ? "big" : ""}`}>{name.slice(0, 1).toUpperCase()}</span>;
 
-export const Price = ({ price, sale }: { price: number; sale: number | null }) =>
-  sale && sale < price ? (
+export const Price = ({ price, sale, from }: { price: number; sale: number | null; from?: boolean }) =>
+  from ? (
+    <span class="price">
+      <b>From {gbp(price)}</b>
+    </span>
+  ) : sale && sale < price ? (
     <span class="price">
       <b class="sale">{gbp(sale)}</b> <s>{gbp(price)}</s>
     </span>
@@ -181,7 +186,7 @@ export const Card = ({ l }: { l: CardListing }) => (
       <span class="card-title">{l.title}</span>
       <span class="card-shop">{l.shop_name}</span>
       <Stars rating={l.rating} count={l.review_count} />
-      <Price price={l.price_pence} sale={l.sale_price_pence} />
+      <Price price={l.price_pence} sale={l.sale_price_pence} from={!!l.price_varies} />
       {l.stock === 0 && <span class="tag muted">Sold out</span>}
     </div>
   </a>

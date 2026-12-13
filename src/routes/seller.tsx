@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { Child } from "hono/jsx";
 import type { Ctx, Env, Shop, Vars } from "../lib/util";
+import { MAX_TAGS, SOCIAL_PLATFORMS, cleanTags, listTags, socialUrl, storeTags } from "../lib/social";
+import { MAX_OPTIONS, MAX_VARIATIONS, parseOptions, type ListingOption } from "../lib/options";
 import { demoMode, fmtDate, gbp, int, orderNo, setFlash, shopIsLive, slugify, str, stripeReady, toPence } from "../lib/util";
 import { requireShop, requireUser } from "../lib/auth";
 import { unreadCount } from "../lib/orders";
@@ -358,7 +360,7 @@ app.get("/seller/payouts/return", async (c) => {
 app.get("/seller/listings", async (c) => {
   const shop = c.get("shop")!;
   const { results } = await c.env.DB.prepare(
-    `SELECT l.id, l.title, l.price_pence, l.sale_price_pence, l.stock, l.status,
+    `SELECT l.id, l.title, l.sku, l.price_pence, l.sale_price_pence, l.stock, l.status,
        (SELECT r2_key FROM listing_images i WHERE i.listing_id = l.id ORDER BY position, id LIMIT 1) AS image_key
      FROM listings l WHERE l.shop_id = ? AND l.status != 'removed' ORDER BY l.id DESC`
   )
@@ -374,7 +376,7 @@ app.get("/seller/listings", async (c) => {
       {results.map((l) => (
         <a class="row-link" href={`/seller/listings/${l.id}`}>
           <Img k={l.image_key} alt="" cls="line-img" />
-          <b class="grow">{l.title}</b>
+          <b class="grow">{l.title}{l.sku && <small class="muted sku"> SKU {l.sku}</small>}</b>
           <span>{l.stock} in stock</span>
           <StatusTag s={l.status} />
           <b>{gbp(l.sale_price_pence ?? l.price_pence)}</b>
@@ -409,6 +411,20 @@ export function sniffVideo(b: Uint8Array): { ext: string; type: string } | null 
 async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: string }[], error?: string) {
   const { results: cats } = await c.env.DB.prepare("SELECT id, name FROM categories ORDER BY position").all<{ id: number; name: string }>();
   const pounds = (p: number | null | undefined) => (p ? (p / 100).toFixed(2) : "");
+  const vars: any[] = l?.variations ?? [];
+  const opts: ListingOption[] = l?.options ?? [];
+  const varRows = [...vars, ...Array.from({ length: Math.max(0, MAX_VARIATIONS - vars.length) }, () => ({}))] as any[];
+  const shownRows = Math.max(3, vars.length + 1);
+  const optRows = [...opts, ...Array.from({ length: Math.max(0, MAX_OPTIONS - opts.length) }, () => ({}))] as any[];
+  const VarRow = ({ st, i }: { st: any; i: number }) => (
+    <div class="stall-row">
+      {st.id && <input type="hidden" name={`var_id_${i}`} value={st.id} />}
+      <Field label="Choice" name={`var_name_${i}`} value={st.name} maxlength={60} placeholder={i === 0 ? "Small" : i === 1 ? "Large" : ""} />
+      <Field label="Price (£)" name={`var_price_${i}`} value={st.price_raw ?? pounds(st.price_pence)} maxlength={9} placeholder="Same as above" />
+      <Field label="In stock" name={`var_stock_${i}`} type="number" min="0" value={st.stock} placeholder="0" />
+      <Field label="SKU (optional)" name={`var_sku_${i}`} value={st.sku} maxlength={40} />
+    </div>
+  );
   return (
     <>
       <p><a href="/seller/listings">← All listings</a></p>
@@ -431,6 +447,41 @@ async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: 
           <Field label="Sale price (£, optional)" name="sale_price" value={pounds(l?.sale_price_pence)} placeholder="" hint="Shown with the normal price crossed out." />
           <Field label="UK postage (£)" name="postage" value={l ? (l.postage_pence / 100).toFixed(2) : ""} required placeholder="3.50" hint="Enter 0 for free postage." />
           <Field label="Number in stock" name="stock" type="number" min="0" value={l?.stock ?? 1} required />
+        </div>
+        <Field label="Postage for each extra item (£, optional)" name="postage_extra" value={l?.postage_extra_pence ? (l.postage_extra_pence / 100).toFixed(2) : ""} placeholder="0.00" hint="Added for every further item from your shop in the same order, including more of this one. Leave empty to charge nothing extra." />
+        <Field label="Tags (optional)" name="tags" value={listTags(l?.tags).join(", ")} maxlength={400} placeholder="wool, hand-dyed, blue, gift for her" hint={`Up to ${MAX_TAGS} keywords, colours or materials, separated by commas. They help buyers find your item in search.`} />
+        <Field label="Your SKU (optional)" name="sku" value={l?.sku} maxlength={40} placeholder="MUG-SPK-01" hint="Your own stock code, if you use one. Only you see it: on your listings and on each order." />
+        <div class="panel">
+          <h2>Variations (optional)</h2>
+          <p class="muted">Use these when the item comes in different kinds that you price or stock separately, such as sizes or colours. Buyers must pick one. Leave empty if there is only one kind.</p>
+          <Field label="What varies?" name="variation_label" value={l?.variation_label} maxlength={40} placeholder="Size" hint="For example Size, Colour or Scent." />
+          {varRows.slice(0, shownRows).map((st, i) => <VarRow st={st} i={i} />)}
+          {shownRows < MAX_VARIATIONS && (
+            <details>
+              <summary>Add more choices</summary>
+              {varRows.slice(shownRows).map((st, i) => <VarRow st={st} i={shownRows + i} />)}
+            </details>
+          )}
+          <small class="muted">Up to {MAX_VARIATIONS} choices. Leave a price empty to use the main price. With variations, the “Number in stock” above is worked out for you as the total, and the listing shows “From” the lowest price.</small>
+        </div>
+        <div class="panel">
+          <h2>Custom options (optional)</h2>
+          <p class="muted">Extra things to ask the buyer that do not change the price, such as a name to engrave or a ribbon colour. Their answers appear on the order.</p>
+          {optRows.map((o, i) => (
+            <div class="option-row">
+              <Field label="Question" name={`opt_label_${i}`} value={o.label} maxlength={40} placeholder={i === 0 ? "Name to engrave" : ""} />
+              <label class="field">
+                <span>Buyer answers by</span>
+                <select name={`opt_kind_${i}`}>
+                  <option value="text" selected={o.kind !== "choice"}>Typing their own text</option>
+                  <option value="choice" selected={o.kind === "choice"}>Picking from your list</option>
+                </select>
+              </label>
+              <Field label="Your list (for picking)" name={`opt_choices_${i}`} value={(o.choices ?? []).join(", ")} maxlength={400} placeholder="Red, Green, Blue" hint="Separate with commas." />
+              <label class="check"><input type="checkbox" name={`opt_required_${i}`} value="1" checked={!!o.required} /> Buyer must answer</label>
+            </div>
+          ))}
+          <small class="muted">Up to {MAX_OPTIONS} questions. Leave a question empty to leave it out.</small>
         </div>
         {images.length > 0 && (
           <div class="field">
@@ -500,10 +551,31 @@ async function saveListing(c: Ctx, id: number | null) {
     sale_price_pence: saleRaw ? toPence(saleRaw) : null,
     postage_pence: toPence(one(f.postage)),
     stock: int(one(f.stock)),
+    sku: str(one(f.sku), 40),
+    postage_extra_pence: str(one(f.postage_extra), 12) ? toPence(one(f.postage_extra)) : 0,
+    tags: str(one(f.tags), 400),
     status: one(f.status) === "draft" ? "draft" : "active",
   };
   const images = id ? (await db.prepare("SELECT id, r2_key FROM listing_images WHERE listing_id = ? ORDER BY position, id").bind(id).all<{ id: number; r2_key: string }>()).results : [];
-  const fail = async (error: string) => shell(c, "Listing", "/seller/listings", await ListingForm(c, { ...v, price_pence: v.price_pence ?? 0, postage_pence: v.postage_pence ?? 0, video_key: existing?.video_key ?? null }, images, error));
+  const curVars = id ? (await db.prepare("SELECT id FROM listing_variations WHERE listing_id = ?").bind(id).all<{ id: number }>()).results : [];
+  const variationLabel = str(one(f.variation_label), 40);
+  const vars: { id: number | null; name: string; price_pence: number | null; price_raw: string; stock: number; sku: string }[] = [];
+  for (let i = 0; i < MAX_VARIATIONS; i++) {
+    const name = str(one(f[`var_name_${i}`]), 60);
+    if (!name) continue;
+    const vid = int(one(f[`var_id_${i}`]));
+    const priceRaw = str(one(f[`var_price_${i}`]), 12);
+    vars.push({ id: curVars.some((x) => x.id === vid) ? vid : null, name, price_raw: priceRaw, price_pence: priceRaw ? toPence(priceRaw) : v.price_pence, stock: int(one(f[`var_stock_${i}`])), sku: str(one(f[`var_sku_${i}`]), 40) });
+  }
+  const opts: ListingOption[] = [];
+  for (let i = 0; i < MAX_OPTIONS; i++) {
+    const label = str(one(f[`opt_label_${i}`]), 40);
+    if (!label) continue;
+    const kind = one(f[`opt_kind_${i}`]) === "choice" ? "choice" : "text";
+    const choices = kind === "choice" ? [...new Set(str(one(f[`opt_choices_${i}`]), 400).split(",").map((s) => s.trim().slice(0, 60)).filter(Boolean))].slice(0, 20) : [];
+    opts.push({ label, kind, choices, required: one(f[`opt_required_${i}`]) === "1" });
+  }
+  const fail = async (error: string) => shell(c, "Listing", "/seller/listings", await ListingForm(c, { ...v, price_pence: v.price_pence ?? 0, postage_pence: v.postage_pence ?? 0, video_key: existing?.video_key ?? null, variation_label: variationLabel, variations: vars, options: opts }, images, error));
 
   if (!v.title || !v.description) return fail("Please give your listing a title and a description.");
   if (!Number.isFinite(v.category_id) || !(await db.prepare("SELECT 1 AS x FROM categories WHERE id = ?").bind(v.category_id).first())) return fail("Please choose a category.");
@@ -511,6 +583,30 @@ async function saveListing(c: Ctx, id: number | null) {
   if (saleRaw && (!v.sale_price_pence || v.sale_price_pence < 50 || v.sale_price_pence >= v.price_pence)) return fail("The sale price must be lower than the normal price.");
   if (v.postage_pence === null) return fail("Please enter the postage price, or 0 for free postage.");
   if (!(v.stock >= 0 && v.stock <= 9999)) return fail("Please enter how many you have in stock.");
+  if (v.postage_extra_pence === null || v.postage_extra_pence > (v.postage_pence ?? 0)) return fail("The postage for each extra item should be a price no higher than the main postage, or left empty.");
+  const tags = cleanTags(v.tags);
+  if (tags.length > MAX_TAGS) return fail(`A listing can have up to ${MAX_TAGS} tags. You have entered ${tags.length}.`);
+  if (vars.length) {
+    if (vars.length < 2) return fail("Add at least two choices to use variations, or clear the variations section.");
+    if (!variationLabel) return fail("Please say what varies between the choices, for example Size.");
+    if (saleRaw) return fail("A sale price cannot be used together with variations. Clear the sale price, or lower the variation prices instead.");
+    if (new Set(vars.map((x) => x.name.toLowerCase())).size !== vars.length) return fail("Each variation choice needs a different name.");
+    for (const x of vars) {
+      if (!x.price_pence || x.price_pence < 50) return fail(`Please enter a price of at least £0.50 for “${x.name}”, or leave it empty to use the main price.`);
+      if (!(x.stock >= 0 && x.stock <= 9999)) return fail(`Please enter how many “${x.name}” you have in stock.`);
+    }
+  }
+  for (const o of opts) {
+    if (o.kind === "choice" && o.choices.length < 2) return fail(`Please list at least two things to pick from for “${o.label}”, separated by commas.`);
+  }
+  const labels = [...(vars.length ? [variationLabel] : []), ...opts.map((o) => o.label)].map((s) => s.toLowerCase());
+  if (new Set(labels).size !== labels.length) return fail("Each variation and custom option needs a different name.");
+  const priceVaries = vars.length > 0 && new Set(vars.map((x) => x.price_pence)).size > 1 ? 1 : 0;
+  if (vars.length) {
+    // The listing itself carries the lowest price and the total stock, for search results and cards.
+    v.price_pence = Math.min(...vars.map((x) => x.price_pence!));
+    v.stock = vars.reduce((n, x) => n + x.stock, 0);
+  }
 
   const removeIds = new Set((Array.isArray(f.remove_image) ? f.remove_image : f.remove_image ? [f.remove_image] : []).map((x) => int(x)));
   const keep = images.filter((im) => !removeIds.has(im.id));
@@ -545,6 +641,14 @@ async function saveListing(c: Ctx, id: number | null) {
       .run();
     listingId = res.meta.last_row_id as number;
   }
+  await db.prepare("UPDATE listings SET variation_label = ?, price_varies = ?, options_json = ?, sku = ?, tags = ?, postage_extra_pence = ? WHERE id = ?").bind(vars.length ? variationLabel : "", priceVaries, opts.length ? JSON.stringify(opts) : "", v.sku, storeTags(tags), v.postage_extra_pence, listingId).run();
+  const keptVarIds = vars.map((x) => x.id).filter((x): x is number => x !== null);
+  for (const old of curVars) if (!keptVarIds.includes(old.id)) await db.prepare("DELETE FROM listing_variations WHERE id = ? AND listing_id = ?").bind(old.id, listingId).run();
+  for (let i = 0; i < vars.length; i++) {
+    const x = vars[i];
+    if (x.id) await db.prepare("UPDATE listing_variations SET name = ?, price_pence = ?, stock = ?, sku = ?, position = ? WHERE id = ? AND listing_id = ?").bind(x.name, x.price_pence, x.stock, x.sku, i, x.id, listingId).run();
+    else await db.prepare("INSERT INTO listing_variations (listing_id, name, price_pence, stock, sku, position) VALUES (?, ?, ?, ?, ?, ?)").bind(listingId, x.name, x.price_pence, x.stock, x.sku, i).run();
+  }
   for (const im of images.filter((x) => removeIds.has(x.id))) {
     await db.prepare("DELETE FROM listing_images WHERE id = ? AND listing_id = ?").bind(im.id, listingId).run();
     await c.env.IMAGES.delete(im.r2_key);
@@ -569,17 +673,17 @@ async function saveListing(c: Ctx, id: number | null) {
 
 // ---------- Bulk upload from a spreadsheet ----------
 
-const IMPORT_COLUMNS = ["title", "category", "description", "price", "sale_price", "postage", "stock", "status"] as const;
+const IMPORT_COLUMNS = ["title", "category", "description", "price", "sale_price", "postage", "stock", "status", "sku"] as const;
 const IMPORT_MAX_ROWS = 200;
 const EXAMPLE_PREFIX = "EXAMPLE:";
 
-type ImportRow = { line: number; title: string; category_id: number; description: string; price_pence: number; sale_price_pence: number | null; postage_pence: number; stock: number; status: "draft" | "active" };
+type ImportRow = { line: number; title: string; category_id: number; description: string; price_pence: number; sale_price_pence: number | null; postage_pence: number; stock: number; status: "draft" | "active"; sku: string };
 
 app.get("/seller/listings/import/template.csv", async (c) => {
   const csv = toCsv([
     [...IMPORT_COLUMNS],
-    [`${EXAMPLE_PREFIX} Speckled stoneware mug`, "Ceramics & Pottery", "A hand-thrown mug with a speckled oatmeal glaze. Holds 300ml. Dishwasher safe.", "24.00", "", "3.95", 5, "draft"],
-    [`${EXAMPLE_PREFIX} Herdwick wool scarf`, "Textiles & Wool", "Hand-woven from undyed Herdwick wool. 180cm x 25cm.", "45.00", "38.00", "0", 2, "active"],
+    [`${EXAMPLE_PREFIX} Speckled stoneware mug`, "Ceramics & Pottery", "A hand-thrown mug with a speckled oatmeal glaze. Holds 300ml. Dishwasher safe.", "24.00", "", "3.95", 5, "draft", "MUG-SPK-01"],
+    [`${EXAMPLE_PREFIX} Herdwick wool scarf`, "Textiles & Wool", "Hand-woven from undyed Herdwick wool. 180cm x 25cm.", "45.00", "38.00", "0", 2, "active", ""],
   ]);
   return c.body(csv, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="cumbria-handmade-listings-template.csv"' });
 });
@@ -623,6 +727,7 @@ async function ImportPage(c: Ctx, result?: { errors: string[]; fileName?: string
             <tr><td>sale_price</td><td>Optional. A lower price to show as a sale</td><td>20.00</td></tr>
             <tr><td>postage</td><td>UK postage in pounds. 0 for free postage</td><td>3.95</td></tr>
             <tr><td>stock</td><td>How many you have</td><td>5</td></tr>
+            <tr><td>sku</td><td>Optional. Your own stock code</td><td>MUG-SPK-01</td></tr>
             <tr><td>status</td><td><b>draft</b> (hidden until you are ready) or <b>active</b> (on sale straight away). Blank means draft</td><td>draft</td></tr>
           </tbody>
         </table>
@@ -646,7 +751,7 @@ app.post("/seller/listings/import", async (c) => {
   if (rows.length === 0) return fail(["The file is empty."], file.name);
   const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
   const col = Object.fromEntries(IMPORT_COLUMNS.map((name) => [name, header.indexOf(name)])) as Record<(typeof IMPORT_COLUMNS)[number], number>;
-  const missing = IMPORT_COLUMNS.filter((name) => col[name] < 0 && !["sale_price", "status"].includes(name));
+  const missing = IMPORT_COLUMNS.filter((name) => col[name] < 0 && !["sale_price", "status", "sku"].includes(name));
   if (missing.length) return fail([`The heading row is missing: ${missing.join(", ")}. Download the template again and copy your rows into it.`], file.name);
 
   const { results: cats } = await db.prepare("SELECT id, slug, name FROM categories").all<{ id: number; slug: string; name: string }>();
@@ -687,7 +792,7 @@ app.post("/seller/listings/import", async (c) => {
     const statusRaw = get("status").toLowerCase();
     if (statusRaw && statusRaw !== "draft" && statusRaw !== "active") err(`the status “${get("status")}” should be draft or active.`);
     if (errors.length === before)
-      good.push({ line, title, category_id: category_id!, description, price_pence: price!, sale_price_pence: sale, postage_pence: postage!, stock, status: statusRaw === "active" ? "active" : "draft" });
+      good.push({ line, title, category_id: category_id!, description, price_pence: price!, sale_price_pence: sale, postage_pence: postage!, stock, status: statusRaw === "active" ? "active" : "draft", sku: get("sku").slice(0, 40) });
   });
 
   if (good.length + errors.length === 0) return fail(["There are no listings in the file yet. Add a row for each item under the heading row."], file.name);
@@ -697,8 +802,8 @@ app.post("/seller/listings/import", async (c) => {
   // All rows are valid: create them together, so a failure part-way cannot leave half a file uploaded.
   await db.batch(
     good.map((g) =>
-      db.prepare("INSERT INTO listings (shop_id, title, description, category_id, price_pence, sale_price_pence, postage_pence, stock, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(shop.id, g.title, g.description, g.category_id, g.price_pence, g.sale_price_pence, g.postage_pence, g.stock, g.status)
+      db.prepare("INSERT INTO listings (shop_id, title, description, category_id, price_pence, sale_price_pence, postage_pence, stock, status, sku) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(shop.id, g.title, g.description, g.category_id, g.price_pence, g.sale_price_pence, g.postage_pence, g.stock, g.status, g.sku)
     )
   );
   const drafts = good.filter((g) => g.status === "draft").length;
@@ -713,6 +818,8 @@ app.get("/seller/listings/:id", async (c) => {
   const id = int(c.req.param("id"));
   const l = await c.env.DB.prepare("SELECT * FROM listings WHERE id = ? AND shop_id = ? AND status != 'removed'").bind(id, c.get("shop")!.id).first<any>();
   if (!l) return c.notFound();
+  l.variations = (await c.env.DB.prepare("SELECT id, name, price_pence, stock, sku FROM listing_variations WHERE listing_id = ? ORDER BY position, id").bind(id).all<any>()).results;
+  l.options = parseOptions(l.options_json);
   const images = await c.env.DB.prepare("SELECT id, r2_key FROM listing_images WHERE listing_id = ? ORDER BY position, id").bind(id).all<{ id: number; r2_key: string }>();
   return shell(c, "Edit listing", "/seller/listings", await ListingForm(c, l, images.results));
 });
@@ -764,7 +871,7 @@ app.get("/seller/orders/:id", async (c) => {
     .bind(id, c.get("shop")!.id)
     .first<any>();
   if (!so) return c.notFound();
-  const { results: items } = await c.env.DB.prepare("SELECT title, unit_pence, quantity FROM order_items WHERE shop_order_id = ?").bind(id).all<any>();
+  const { results: items } = await c.env.DB.prepare("SELECT title, options, sku, unit_pence, quantity FROM order_items WHERE shop_order_id = ?").bind(id).all<any>();
   return shell(
     c,
     `Order ${orderNo(id)}`,
@@ -776,7 +883,7 @@ app.get("/seller/orders/:id", async (c) => {
         <div class="panel">
           <h2>Items</h2>
           {items.map((it) => (
-            <div class="line"><div class="line-main"><span>{it.title}</span><span class="muted">{it.quantity} × {gbp(it.unit_pence)}</span></div><b>{gbp(it.unit_pence * it.quantity)}</b></div>
+            <div class="line"><div class="line-main"><span>{it.title}</span>{it.options && <span class="chosen">{it.options}</span>}{it.sku && <span class="chosen">SKU: {it.sku}</span>}<span class="muted">{it.quantity} × {gbp(it.unit_pence)}</span></div><b>{gbp(it.unit_pence * it.quantity)}</b></div>
           ))}
           <p class="muted">
             Postage {gbp(so.postage_pence)}{so.discount_pence > 0 && <> · Discount {so.discount_code} −{gbp(so.discount_pence)}</>}
@@ -956,6 +1063,8 @@ app.post("/seller/discounts/:id/toggle", async (c) => {
 
 app.get("/seller/settings", (c) => {
   const shop = c.get("shop") as Shop;
+  let social: Record<string, string> = {};
+  try { social = JSON.parse(shop.social_json || "{}") ?? {}; } catch {}
   return shell(
     c,
     "Shop settings",
@@ -967,6 +1076,22 @@ app.get("/seller/settings", (c) => {
         <Field label="One-line description" name="tagline" value={shop.tagline} required maxlength={120} />
         <Field label="Location" name="location" value={shop.location} maxlength={60} />
         <Field label="About your shop" name="description" value={shop.description} rows={8} maxlength={3000} hint="Shown on your shop page: your story, your process, your workshop." />
+        <div class="panel">
+          <h2>Postage and delivery</h2>
+          <Field label="How many working days do you take to post an order? (optional)" name="dispatch_days" type="number" min="1" value={shop.dispatch_days ?? ""} placeholder="3" hint="Shown on your shop page and on each item, for example “Usually posted within 3 working days”." />
+          <Field label="Delivery information (optional)" name="delivery_info" value={shop.delivery_info} rows={4} maxlength={1500} hint="Shown on your shop page. For example which carrier you use, how long delivery usually takes, how items are packed, or whether buyers can collect." />
+        </div>
+        <div class="panel">
+          <h2>Contact email (optional)</h2>
+          <Field label="Email address for customers" name="contact_email" type="email" value={shop.contact_email} maxlength={200} placeholder="hello@yourshop.co.uk" hint="Shown publicly on your shop page as an “Email the maker” link, so anyone can see it. Leave empty to be contacted only through messages on this site." />
+        </div>
+        <div class="panel">
+          <h2>Social media links (optional)</h2>
+          <p class="muted">Shown on your shop page. Paste the link to your page, or just type your @name.</p>
+          {SOCIAL_PLATFORMS.map((p) => (
+            <Field label={p.name} name={`social_${p.key}`} value={social[p.key]} maxlength={300} placeholder={p.placeholder} />
+          ))}
+        </div>
         <button class="btn">Save</button>
       </form>
     </>
@@ -977,10 +1102,23 @@ app.post("/seller/settings", async (c) => {
   const f = await c.req.parseBody();
   const name = str(f.name, 60);
   const tagline = str(f.tagline, 120);
+  const contactEmail = str(f.contact_email, 200).toLowerCase();
+  const daysRaw = str(f.dispatch_days, 4);
+  const dispatchDays = daysRaw ? int(daysRaw) : null;
+  const social: Record<string, string> = {};
+  let badLink = "";
+  for (const p of SOCIAL_PLATFORMS) {
+    const url = socialUrl(p, str(f[`social_${p.key}`], 300));
+    if (url === null) badLink = badLink || p.name;
+    else if (url) social[p.key] = url;
+  }
   if (!name || !tagline) setFlash(c, "err", "Your shop needs a name and a one-line description.");
+  else if (contactEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactEmail)) setFlash(c, "err", "The contact email does not look like an email address. Nothing was saved.");
+  else if (dispatchDays !== null && !(dispatchDays >= 1 && dispatchDays <= 60)) setFlash(c, "err", "The number of days to post an order should be between 1 and 60. Nothing was saved.");
+  else if (badLink) setFlash(c, "err", `The ${badLink} link does not look right. Paste the link to your page, or type your @name. Nothing was saved.`);
   else {
-    await c.env.DB.prepare("UPDATE shops SET name = ?, tagline = ?, location = ?, description = ? WHERE id = ?")
-      .bind(name, tagline, str(f.location, 60), str(f.description, 3000), c.get("shop")!.id)
+    await c.env.DB.prepare("UPDATE shops SET name = ?, tagline = ?, location = ?, description = ?, contact_email = ?, social_json = ?, dispatch_days = ?, delivery_info = ? WHERE id = ?")
+      .bind(name, tagline, str(f.location, 60), str(f.description, 3000), contactEmail, Object.keys(social).length ? JSON.stringify(social) : "", dispatchDays, str(f.delivery_info, 1500), c.get("shop")!.id)
       .run();
     setFlash(c, "ok", "Shop settings saved.");
   }

@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import type { Child } from "hono/jsx";
 import type { Ctx, Env, Vars } from "../lib/util";
-import { fmtDate, gbp, int, orderNo, setFlash, str } from "../lib/util";
+import { SHOP_LIVE_SQL, fmtDate, gbp, int, orderNo, setFlash, str } from "../lib/util";
 import { hashPassword, requireUser, verifyPassword } from "../lib/auth";
 import { unreadCount } from "../lib/orders";
-import { CARD_SELECT, Field, Grid, Stars, StatusTag, page, type CardListing } from "../views/layout";
+import { CARD_SELECT, Field, Grid, ShopMark, Stars, StatusTag, page, type CardListing } from "../views/layout";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.use("/account/*", requireUser);
@@ -75,7 +75,7 @@ app.get("/account/orders/:id", async (c) => {
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND buyer_id = ?").bind(id, user.id).first<any>();
   if (!order) return c.notFound();
   const { results: items } = await c.env.DB.prepare(
-    `SELECT oi.id, oi.title, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at,
+    `SELECT oi.id, oi.title, oi.options, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at,
             so.postage_pence, so.discount_pence, so.total_pence AS so_total, s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
             r.rating AS my_rating, r.body AS my_review,
             (SELECT k.id FROM cases k WHERE k.shop_order_id = so.id AND k.status != 'closed') AS case_id
@@ -109,6 +109,7 @@ app.get("/account/orders/:id", async (c) => {
               <div class="line">
                 <div class="line-main">
                   {it.listing_id ? <a href={`/item/${it.listing_id}`}>{it.title}</a> : <span>{it.title}</span>}
+                  {it.options && <span class="chosen">{it.options}</span>}
                   <span class="muted">{it.quantity} × {gbp(it.unit_pence)}</span>
                 </div>
                 <b>{gbp(it.unit_pence * it.quantity)}</b>
@@ -184,7 +185,31 @@ app.get("/account/favourites", async (c) => {
   )
     .bind(c.get("user")!.id)
     .all<CardListing>();
-  return shell(c, "Favourites", "/account/favourites", <><h1>Your favourites</h1><Grid items={results} empty="Tap the heart on any item to save it here." /></>);
+  const { results: makers } = await c.env.DB.prepare(
+    `SELECT s.id, s.name, s.slug, s.tagline, s.location, s.logo_key FROM shop_favourites f JOIN shops s ON s.id = f.shop_id
+     WHERE f.user_id = ? AND ${SHOP_LIVE_SQL} ORDER BY f.created_at DESC`
+  )
+    .bind(c.get("user")!.id)
+    .all<any>();
+  return shell(c, "Favourites", "/account/favourites",
+    <>
+      <h1>Your favourites</h1>
+      <h2>Makers</h2>
+      {makers.length === 0 && <p class="empty">Tap the heart on any maker's shop page to save them here.</p>}
+      <div class="shop-row">
+        {makers.map((s) => (
+          <a class="shop-tile" href={`/shop/${s.slug}`}>
+            <ShopMark name={s.name} logo={s.logo_key} />
+            <b>{s.name}</b>
+            <span>{s.tagline}</span>
+            {s.location && <small>{s.location}</small>}
+          </a>
+        ))}
+      </div>
+      <h2>Items</h2>
+      <Grid items={results} empty="Tap the heart on any item to save it here." />
+    </>
+  );
 });
 
 app.get("/account/profile", (c) => {

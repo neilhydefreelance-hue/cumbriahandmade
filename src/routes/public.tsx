@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import type { Ctx, Env, Vars, Shop } from "../lib/util";
+import { parseOptions } from "../lib/options";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../lib/util";
 import { CARD_SELECT, CATEGORIES_NAV, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
+import { cleanTags, listTags, shopSocials } from "../lib/social";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 const LIVE = `l.status = 'active' AND ${SHOP_LIVE_SQL}`;
@@ -68,6 +70,7 @@ const SORTS: Record<string, string> = {
 
 async function browse(c: any, opts: { title: string; categorySlug?: string }) {
   const q = str(c.req.query("q"), 80);
+  const tag = cleanTags(str(c.req.query("tag"), 40))[0] ?? "";
   const sort = SORTS[c.req.query("sort") ?? ""] ? c.req.query("sort")! : "new";
   const pageNo = Math.max(1, int(c.req.query("page")) || 1);
   const per = 24;
@@ -78,9 +81,14 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
     args.push(opts.categorySlug);
   }
   if (q) {
-    where.push("(l.title LIKE ? ESCAPE '\\' OR l.description LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\')");
+    where.push("(l.title LIKE ? ESCAPE '\\' OR l.description LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\' OR l.tags LIKE ? ESCAPE '\\')");
     const like = "%" + q.replace(/[\\%_]/g, "\\$&") + "%";
-    args.push(like, like, like);
+    args.push(like, like, like, like.toLowerCase());
+  }
+  if (tag) {
+    // Tags are stored with a comma either side, so this matches the whole tag only.
+    where.push("l.tags LIKE ?");
+    args.push(`%,${tag},%`);
   }
   const { results } = await c.env.DB.prepare(
     `SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE ${where.join(" AND ")} ORDER BY ${SORTS[sort]} LIMIT ? OFFSET ?`
@@ -91,6 +99,7 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
   const hasMore = items.length > per;
   const base = new URLSearchParams();
   if (q) base.set("q", q);
+  if (tag) base.set("tag", tag);
   if (sort !== "new") base.set("sort", sort);
   const link = (p: number) => {
     const u = new URLSearchParams(base);
@@ -103,9 +112,10 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
     opts.title,
     <>
       <div class="page-head">
-        <h1>{q ? `Results for “${q}”` : opts.title}</h1>
+        <h1>{q ? `Results for “${q}”` : tag ? `Items tagged “${tag}”` : opts.title}</h1>
         <form method="get" class="inline">
           {q && <input type="hidden" name="q" value={q} />}
+          {tag && <input type="hidden" name="tag" value={tag} />}
           <label>
             Sort by{" "}
             <select name="sort" onchange="this.form.submit()">
@@ -117,7 +127,7 @@ async function browse(c: any, opts: { title: string; categorySlug?: string }) {
           <noscript><button class="btn small">Sort</button></noscript>
         </form>
       </div>
-      <Grid items={items.slice(0, per)} empty={q ? "No items match your search." : "No items in this category yet."} />
+      <Grid items={items.slice(0, per)} empty={q || tag ? "No items match your search." : "No items in this category yet."} />
       <div class="pager">
         {pageNo > 1 && <a class="btn ghost" href={link(pageNo - 1)}>Previous</a>}
         {hasMore && <a class="btn ghost" href={link(pageNo + 1)}>Next</a>}
@@ -149,6 +159,11 @@ app.get("/item/:id", async (c) => {
   const visible = l.status === "active" && shopIsLive(shop);
   if (!visible && !isOwner && user?.role !== "admin") return c.notFound();
 
+  const { results: variations } = await c.env.DB.prepare("SELECT id, name, price_pence, stock FROM listing_variations WHERE listing_id = ? ORDER BY position, id").bind(id).all<{ id: number; name: string; price_pence: number; stock: number }>();
+  const options = parseOptions(l.options_json);
+  const hasVars = variations.length > 0;
+  const inStock = hasVars ? variations.some((v) => v.stock > 0) : l.stock > 0;
+  const maxQty = Math.min(10, hasVars ? Math.max(0, ...variations.map((v) => v.stock)) : l.stock);
   const [images, reviews, fav, more] = await Promise.all([
     c.env.DB.prepare("SELECT r2_key FROM listing_images WHERE listing_id = ? ORDER BY position, id").bind(id).all<{ r2_key: string }>(),
     c.env.DB.prepare("SELECT r.rating, r.body, r.created_at, r.reply, r.replied_at, u.name FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.listing_id = ? ORDER BY r.id DESC LIMIT 20").bind(id).all<any>(),
@@ -185,23 +200,59 @@ app.get("/item/:id", async (c) => {
             by <a href={`/shop/${shop.slug}`}>{shop.name}</a>
             {shop.location && <> · {shop.location}</>} <Stars rating={avg} count={reviews.results.length} />
           </p>
-          <div class="big-price">
-            <Price price={l.price_pence} sale={l.sale_price_pence} />
+          <div class="big-price" id="item-price">
+            <Price price={l.price_pence} sale={l.sale_price_pence} from={!!l.price_varies} />
           </div>
-          <p class="muted">{l.postage_pence ? `+ ${gbp(l.postage_pence)} UK postage` : "Free UK postage"}</p>
-          {l.stock > 0 ? (
-            <form method="post" action="/basket/add" class="buy">
+          <p class="muted">
+            {l.postage_pence ? `+ ${gbp(l.postage_pence)} UK postage` : "Free UK postage"}
+            {l.postage_extra_pence > 0 && `, then ${gbp(l.postage_extra_pence)} for each extra item`}
+            {shop.dispatch_days && <><br />Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</>}
+          </p>
+          {inStock ? (
+            <form method="post" action="/basket/add" class="buy-form">
               <input type="hidden" name="listing_id" value={l.id} />
-              <label>
-                Quantity{" "}
-                <select name="quantity">
-                  {Array.from({ length: Math.min(l.stock, 10) }, (_, i) => (
-                    <option value={i + 1}>{i + 1}</option>
+              {(hasVars || options.length > 0) && (
+                <div class="item-options">
+                  {hasVars && (
+                    <label class="field">
+                      <span>{l.variation_label || "Option"}</span>
+                      <select name="variation" required onchange={l.price_varies ? "var o=this.selectedOptions[0],b=document.querySelector('#item-price b');if(b&&o&&o.dataset.price)b.textContent=o.dataset.price" : undefined}>
+                        <option value="">Choose…</option>
+                        {variations.map((v) => (
+                          <option value={v.id} disabled={v.stock < 1} data-price={gbp(v.price_pence)}>
+                            {v.name}{l.price_varies ? ` · ${gbp(v.price_pence)}` : ""}{v.stock < 1 ? " (sold out)" : v.stock <= 3 ? ` (only ${v.stock} left)` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {options.map((o, i) => (
+                    <label class="field">
+                      <span>{o.label}{!o.required && " (optional)"}</span>
+                      {o.kind === "choice" ? (
+                        <select name={`opt_${i}`} required={o.required}>
+                          <option value="">{o.required ? "Choose…" : "No thanks"}</option>
+                          {o.choices.map((ch) => <option value={ch}>{ch}</option>)}
+                        </select>
+                      ) : (
+                        <input type="text" name={`opt_${i}`} required={o.required} maxlength={200} />
+                      )}
+                    </label>
                   ))}
-                </select>
-              </label>
-              <button class="btn" disabled={!visible}>Add to basket</button>
-              {l.stock <= 3 && <span class="tag warn">Only {l.stock} left</span>}
+                </div>
+              )}
+              <div class="buy">
+                <label>
+                  Quantity{" "}
+                  <select name="quantity">
+                    {Array.from({ length: maxQty }, (_, i) => (
+                      <option value={i + 1}>{i + 1}</option>
+                    ))}
+                  </select>
+                </label>
+                <button class="btn" disabled={!visible}>Add to basket</button>
+                {!hasVars && l.stock <= 3 && <span class="tag warn">Only {l.stock} left</span>}
+              </div>
             </form>
           ) : (
             <p class="tag muted">Sold out</p>
@@ -214,6 +265,11 @@ app.get("/item/:id", async (c) => {
           </div>
           <h2>About this item</h2>
           <div class="prose">{l.description.split(/\n{2,}/).map((p: string) => <p>{p}</p>)}</div>
+          {listTags(l.tags).length > 0 && (
+            <p class="tag-list" aria-label="Tags">
+              {listTags(l.tags).map((t) => <a href={`/search?tag=${encodeURIComponent(t)}`}>{t}</a>)}
+            </p>
+          )}
         </div>
       </div>
       <section>
@@ -274,6 +330,9 @@ app.get("/shop/:slug", async (c) => {
     ).bind(shop.id).all<any>(),
   ]);
   const theme = shopTheme(shop);
+  const me = c.get("user");
+  const favShop = me ? await c.env.DB.prepare("SELECT 1 AS x FROM shop_favourites WHERE user_id = ? AND shop_id = ?").bind(me.id, shop.id).first() : null;
+  const socials = shopSocials(shop.social_json);
   return page(
     c,
     shop.name,
@@ -290,8 +349,21 @@ app.get("/shop/:slug", async (c) => {
             {shop.location && <>{shop.location} · </>}Selling since {fmtDate(shop.created_at)} <Stars rating={rating?.avg} count={rating?.n} />
           </p>
         </div>
-        {!isOwner && <a class="btn ghost" href={`/messages/new?shop=${shop.id}`}>Message the maker</a>}
+        {!isOwner && (
+          <div class="shop-actions">
+            <form method="post" action={`/favourites/shop/${shop.id}`}>
+              <button class="btn ghost">{favShop ? "♥ Favourite maker" : "♡ Add to favourite makers"}</button>
+            </form>
+            <a class="btn ghost" href={`/messages/new?shop=${shop.id}`}>Message the maker</a>
+          </div>
+        )}
       </div>
+      {(shop.contact_email || socials.length > 0) && (
+        <p class="shop-links">
+          {shop.contact_email && <a href={`mailto:${shop.contact_email}`}>✉ Email the maker</a>}
+          {socials.map((s) => <a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.name}</a>)}
+        </p>
+      )}
       {shop.description && <div class="prose">{shop.description.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
       {shop.maker_bio && (
         <section class="maker">
@@ -305,6 +377,12 @@ app.get("/shop/:slug", async (c) => {
       )}
       <h2>Items</h2>
       <Grid items={items.results} empty="This shop has no items listed yet." />
+      <section class="delivery-info">
+        <h2>Postage and delivery</h2>
+        {shop.dispatch_days && <p><b>Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</b> of your order.</p>}
+        {shop.delivery_info && <div class="prose">{shop.delivery_info.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
+        <p class="muted">Postage to UK addresses is shown on each item. If you buy several items from this shop they are sent together: you pay full postage on one item, and only the “each extra item” rate, if there is one, on the rest.</p>
+      </section>
       {reviews.results.length > 0 && (
         <section>
           <h2>Recent reviews</h2>
@@ -316,6 +394,21 @@ app.get("/shop/:slug", async (c) => {
       </div>
     </>
   );
+});
+
+app.post("/favourites/shop/:id", async (c) => {
+  const user = c.get("user");
+  const id = int(c.req.param("id"));
+  const shop = Number.isFinite(id) ? await c.env.DB.prepare("SELECT id, slug FROM shops WHERE id = ?").bind(id).first<{ id: number; slug: string }>() : null;
+  if (!shop) return c.notFound();
+  if (!user) return c.redirect("/login?next=" + encodeURIComponent(`/shop/${shop.slug}`));
+  const removed = await c.env.DB.prepare("DELETE FROM shop_favourites WHERE user_id = ? AND shop_id = ?").bind(user.id, id).run();
+  if (!removed.meta.changes) {
+    await c.env.DB.prepare("INSERT OR IGNORE INTO shop_favourites (user_id, shop_id) VALUES (?, ?)").bind(user.id, id).run();
+    setFlash(c, "ok", "Added to your favourite makers.");
+  } else setFlash(c, "ok", "Removed from your favourite makers.");
+  const back = c.req.header("referer");
+  return c.redirect(back && new URL(back).origin === new URL(c.req.url).origin ? new URL(back).pathname : `/shop/${shop.slug}`);
 });
 
 app.post("/favourites/:id", async (c) => {
@@ -377,7 +470,7 @@ const HELP: Record<string, { title: string; body: any }> = {
     body: (
       <>
         <h2>Delivery</h2>
-        <p>Items are posted by the maker to UK addresses. Postage is shown on each item; if you buy several items from one shop you pay that shop's highest single postage charge once.</p>
+        <p>Items are posted by the maker to UK addresses. Postage is shown on each item. If you buy several items from one shop they are sent together: you pay the highest single postage charge once, plus that shop's “each extra item” rate, if it has one, for every other item.</p>
         <h2>Returns</h2>
         <p>Under UK consumer law you can usually cancel an online order within 14 days of receiving it, except for personalised or perishable goods. Message the maker from your order page to arrange a return.</p>
         <p class="muted">Placeholder text: have this reviewed before launch.</p>
@@ -459,7 +552,7 @@ const HELP: Record<string, { title: string; body: any }> = {
           <p><b>When you create an account:</b> your name, email address and password. Your password is stored in a scrambled (hashed) form that we cannot read.</p>
           <p><b>When you buy:</b> your delivery address, what you ordered, what you paid and the payment reference. Card details are entered on our payment provider's pages and are never seen or stored by us.</p>
           <p><b>When you use the site:</b> the items in your basket, your favourites, messages you exchange with makers, reviews you write, and anything you tell us when you report a problem or ask for a return.</p>
-          <p><b>When you open a shop:</b> your shop name, description and location, any logo, photos and videos, and your “meet the maker” name, story and photo, which are shown publicly. To be paid you set up an account with our payment provider, Stripe, which collects your identity and bank details directly; we do not see or store them.</p>
+          <p><b>When you open a shop:</b> your shop name, description and location, any contact email and social media links you choose to add, any logo, photos and videos, and your “meet the maker” name, story and photo, which are shown publicly. To be paid you set up an account with our payment provider, Stripe, which collects your identity and bank details directly; we do not see or store them.</p>
           <p><b>When you book a stall at an event:</b> your business name, email address, phone number, what you will sell and any notes you add.</p>
           <p><b>Technical information:</b> like most websites, our hosting provider records the internet (IP) address, browser type and pages requested, to keep the site running and secure.</p>
           <p>We do not ask for, and ask you not to send us, sensitive information such as details of your health, beliefs or ethnicity.</p>

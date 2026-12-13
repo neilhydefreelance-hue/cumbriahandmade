@@ -336,6 +336,115 @@ r = await seller.post("/seller/design", designForm({ reset_colours: "1", remove_
 r = await guest.get("/shop/" + shopSlug);
 check("colours reset and logo removal work", r.text.includes("shop-style-modern") && r.text.includes("--s-accent:#7b5a8e") && !r.text.includes("avatar logo") && (await fetch(BASE + "/img/" + logoKey)).status === 404);
 
+// Listing variations and custom options
+const vForm = (over = {}) => {
+  const fd = form();
+  const v = { title: "Lavender soy candle " + stamp, price: "12.00", sale_price: "", postage: "3.00", stock: "1",
+    variation_label: "Size", var_name_0: "Small", var_price_0: "", var_stock_0: "4", var_name_1: "Large", var_price_1: "18.50", var_stock_1: "1",
+    opt_label_0: "Name on the label", opt_kind_0: "text", opt_required_0: "1",
+    opt_label_1: "Ribbon colour", opt_kind_1: "choice", opt_choices_1: "Red, Green , Gold", sku: "CANDLE-LAV", var_sku_1: "CANDLE-LAV-L", ...over };
+  for (const [k, val] of Object.entries(v)) fd.set(k, val);
+  return fd;
+};
+r = await seller.post("/seller/listings", vForm({ var_name_1: "" }));
+check("a single variation is refused", r.text.includes("at least two choices"));
+r = await seller.post("/seller/listings", vForm({ sale_price: "10.00" }));
+check("sale price with variations is refused", r.text.includes("cannot be used together with variations"));
+r = await seller.post("/seller/listings", vForm({ opt_choices_1: "Red" }));
+check("a pick list needs two choices", r.text.includes("at least two things to pick from"));
+r = await seller.post("/seller/listings", vForm());
+const vListing = r.path.match(/\/seller\/listings\/(\d+)/)?.[1];
+check("seller creates a listing with variations and options", !!vListing && r.text.includes("Listing created") && r.text.includes('value="Large"') && r.text.includes('value="18.50"') && r.text.includes('value="Name on the label"') && r.text.includes('value="Red, Green, Gold"'));
+r = await guest.get("/item/" + vListing);
+const varIds = Object.fromEntries([...r.text.matchAll(/<option value="(\d+)"[^>]*data-price="[^"]*"[^>]*>\s*(Small|Large)/g)].map((m) => [m[2], m[1]]));
+check("SKUs are saved and shown to the seller", (await seller.get("/seller/listings/" + vListing)).text.includes('value="CANDLE-LAV-L"') && (await seller.get("/seller/listings")).text.includes("SKU CANDLE-LAV"));
+check("SKUs are not shown to buyers", !r.text.includes("CANDLE-LAV"));
+check("item page shows the variations and options", r.text.includes("From £12.00") && !!varIds.Small && !!varIds.Large && r.text.includes("Large · £18.50") && r.text.includes("Name on the label") && r.text.includes("Ribbon colour (optional)") && r.text.includes(">Gold<"));
+check("search shows a From price", (await guest.get("/search?q=" + encodeURIComponent("Lavender soy candle " + stamp))).text.includes("From £12.00"));
+r = await buyer.post("/basket/add", { listing_id: vListing, quantity: "1", opt_0: "Anna" });
+check("a variation must be chosen", r.path === "/item/" + vListing && r.text.includes("Please choose size"));
+r = await buyer.post("/basket/add", { listing_id: vListing, quantity: "1", variation: varIds.Large });
+check("a required option must be answered", r.path === "/item/" + vListing && r.text.includes("Please fill in: Name on the label"));
+r = await buyer.post("/basket/add", { listing_id: vListing, quantity: "5", variation: varIds.Large, opt_0: "Anna", opt_1: "Gold" });
+check("chosen variation and options show in the basket", r.path === "/basket" && r.text.includes("Size: Large") && r.text.includes("Name on the label: Anna") && r.text.includes("Ribbon colour: Gold") && r.text.includes("£18.50 each"));
+r = await buyer.post("/basket/add", { listing_id: vListing, quantity: "2", variation: varIds.Small, opt_0: "Ben", opt_1: "Purple" });
+check("same listing with other choices is a separate basket line", r.text.includes("Size: Small") && r.text.includes("Name on the label: Ben") && !r.text.includes("Purple") && r.text.includes("£12.00 each") && r.text.includes("£45.50"));
+r = await buyer.post("/checkout", { ship_name: "Ben Buyer", ship_line1: "1 Lake Road", ship_line2: "", ship_city: "Kendal", ship_postcode: "LA9 4AB" });
+const vOrder = r.path.match(/\/checkout\/done\/(\d+)/)?.[1];
+check("order with variations is placed at the right price", !!vOrder && r.text.includes("£45.50"));
+r = await buyer.get("/account/orders/" + vOrder);
+check("buyer's order shows what they chose", r.text.includes("Size: Large") && r.text.includes("Name on the label: Anna") && r.text.includes("Name on the label: Ben"));
+r = await seller.get("/seller/orders");
+const vSo = [...r.text.matchAll(/\/seller\/orders\/(\d+)/g)].map((m) => +m[1]).sort((x, y) => y - x)[0];
+r = await seller.get("/seller/orders/" + vSo);
+check("seller's order shows the SKU of what was bought", r.text.includes("SKU: CANDLE-LAV-L") && r.text.includes("SKU: CANDLE-LAV<"));
+check("buyer's order does not show SKUs", !(await buyer.get("/account/orders/" + vOrder)).text.includes("CANDLE-LAV"));
+check("seller's order shows the buyer's choices", r.text.includes("Size: Large") && r.text.includes("Name on the label: Anna") && r.text.includes("Ribbon colour: Gold") && r.text.includes("Size: Small"));
+r = await guest.get("/item/" + vListing);
+check("each variation's stock goes down separately", r.text.includes("Large · £18.50 (sold out)") && r.text.includes("Small · £12.00 (only 2 left)"));
+r = await buyer.post("/basket/add", { listing_id: vListing, quantity: "1", variation: varIds.Large, opt_0: "Cara" });
+check("a sold-out variation cannot be bought", r.text.includes("that choice is sold out"));
+r = await seller.get("/seller/listings/" + vListing);
+check("listing stock is the total of its variations", new RegExp('name="stock"[^>]*value="2"').test(r.text) || new RegExp('value="2"[^>]*name="stock"').test(r.text));
+
+// Shop contact email, social links, favourite makers and tags
+const settings = (over = {}) => ({ name: "Fellside Pottery " + stamp, tagline: "Hand-thrown stoneware from the fells", location: "Keswick", description: "Made in a small workshop.", contact_email: "", ...over });
+r = await seller.post("/seller/settings", settings({ contact_email: "not an email" }));
+check("a bad contact email is refused", r.text.includes("does not look like an email address"));
+r = await seller.post("/seller/settings", settings({ social_instagram: "https://evil.example/fellside" }));
+check("a social link must go to that platform", r.text.includes("Instagram link does not look right"));
+r = await seller.post("/seller/settings", settings({ contact_email: "Hello-" + stamp + "@example.test", social_instagram: "@fellside." + stamp, social_facebook: "facebook.com/fellside" + stamp, social_tiktok: "https://www.tiktok.com/@fellside" + stamp, social_website: "www.fellside-" + stamp + ".example" }));
+check("seller saves a contact email and social links", r.text.includes("Shop settings saved") && r.text.includes('value="hello-' + stamp + '@example.test"') && r.text.includes("https://www.instagram.com/fellside." + stamp));
+// shopSlug comes from the shop design checks above
+r = await guest.get("/shop/" + shopSlug);
+check("shop front shows the email and social links", r.text.includes('href="mailto:hello-' + stamp + '@example.test"') && r.text.includes("Email the maker") && r.text.includes('href="https://www.instagram.com/fellside.' + stamp + '"') && r.text.includes('href="https://facebook.com/fellside' + stamp + '"') && r.text.includes(">TikTok<") && r.text.includes('href="https://www.fellside-' + stamp + '.example/"') && !r.text.includes(">Pinterest<"));
+const shopNum = r.text.match(/\/favourites\/shop\/(\d+)/)?.[1];
+r = await guest.post("/favourites/shop/" + shopNum);
+check("favouriting a maker needs sign in", r.path.startsWith("/login"));
+r = await buyer.post("/favourites/shop/" + shopNum);
+check("buyer can favourite a maker", r.text.includes("Added to your favourite makers") && (await buyer.get("/shop/" + shopSlug)).text.includes("♥ Favourite maker"));
+await buyer.post("/favourites/" + listing2);
+r = await buyer.get("/account/favourites");
+check("favourites page lists makers and items", r.text.includes("Fellside Pottery " + stamp) && r.text.includes("Small glazed bowl " + stamp));
+r = await buyer.post("/favourites/shop/" + shopNum);
+check("buyer can remove a favourite maker", r.text.includes("Removed from your favourite makers") && !(await buyer.get("/account/favourites")).text.includes('class="shop-tile"'));
+const tagForm = (tags) => { const fd = form(); fd.delete("images"); fd.set("title", "Tagged teapot " + stamp); fd.set("sale_price", ""); fd.set("tags", tags); return fd; };
+r = await seller.post("/seller/listings", tagForm("a,b,c,d,e,f,g,h,i,j,k"));
+check("more than 10 tags is refused", r.text.includes("up to 10 tags"));
+r = await seller.post("/seller/listings", tagForm("Stoneware, #Blue,  hand thrown ,blue, tag" + stamp));
+const tagListing = r.path.match(/\/seller\/listings\/(\d+)/)?.[1];
+check("seller adds tags to a listing", !!tagListing && r.text.includes('value="stoneware, blue, hand thrown, tag' + stamp + '"'));
+r = await guest.get("/item/" + tagListing);
+check("item page shows its tags as links", r.text.includes('href="/search?tag=hand%20thrown"') && r.text.includes('href="/search?tag=tag' + stamp + '"'));
+r = await guest.get("/search?tag=tag" + stamp);
+check("a tag link lists the tagged items", r.text.includes("Items tagged") && r.text.includes("Tagged teapot " + stamp) && !r.text.includes("Small glazed bowl " + stamp));
+check("search finds items by tag", (await guest.get("/search?q=TAG" + stamp)).text.includes("Tagged teapot " + stamp));
+check("part of a tag is not an exact tag match", !(await guest.get("/search?tag=ag" + stamp)).text.includes("Tagged teapot " + stamp));
+
+// Extra-item postage, dispatch time and delivery information
+const pForm = (title, postage, extra) => { const fd = form(); fd.delete("images"); fd.set("title", title + " " + stamp); fd.set("price", "10.00"); fd.set("sale_price", ""); fd.set("postage", postage); fd.set("postage_extra", extra); return fd; };
+r = await seller.post("/seller/listings", pForm("Heavy planter", "4.00", "5.00"));
+check("extra-item postage cannot exceed the main postage", r.text.includes("no higher than the main postage"));
+r = await seller.post("/seller/listings", pForm("Heavy planter", "4.00", "1.50"));
+const p1 = r.path.match(/\/seller\/listings\/(\d+)/)?.[1];
+check("seller sets postage for each extra item", !!p1 && r.text.includes('value="1.50"'));
+r = await seller.post("/seller/listings", pForm("Egg cup", "2.00", "0.50"));
+const p2 = r.path.match(/\/seller\/listings\/(\d+)/)?.[1];
+check("item page shows the extra-item postage", (await guest.get("/item/" + p1)).text.includes("then £1.50 for each extra item"));
+await buyer.post("/basket/add", { listing_id: p1, quantity: "2" });
+r = await buyer.post("/basket/add", { listing_id: p2, quantity: "1" });
+check("extra items add their own postage (4.00 + 1.50 + 0.50)", r.text.includes("£6.00") && r.text.includes("£36.00"));
+r = await buyer.post("/basket/update", { listing_id: p1, quantity: "0" });
+check("postage falls back to the remaining item's full rate", r.text.includes("£2.00") && r.text.includes("£12.00"));
+await buyer.post("/basket/update", { listing_id: p2, quantity: "0" });
+r = await seller.post("/seller/settings", settings({ dispatch_days: "99" }));
+check("dispatch days are checked", r.text.includes("between 1 and 60"));
+r = await seller.post("/seller/settings", settings({ dispatch_days: "3", delivery_info: "Sent by Royal Mail Tracked 48.\n\nPacked in recycled card." }));
+check("seller saves dispatch time and delivery information", r.text.includes("Shop settings saved") && r.text.includes("Royal Mail Tracked 48"));
+r = await guest.get("/shop/" + shopSlug);
+check("shop front shows postage and delivery information", r.text.includes("Postage and delivery") && r.text.includes("Usually posted within 3 working days") && r.text.includes("Royal Mail Tracked 48") && r.text.includes("Packed in recycled card"));
+check("item page shows the dispatch time", (await guest.get("/item/" + p2)).text.includes("Usually posted within 3 working days"));
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));
