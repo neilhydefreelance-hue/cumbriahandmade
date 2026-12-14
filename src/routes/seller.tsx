@@ -387,7 +387,7 @@ app.get("/seller/listings", async (c) => {
     "/seller/listings",
     <>
       {(() => { const p = planOf(c.get("shop")!); const n = results.filter((l: any) => l.status === "active").length; return <p class="muted">{n}{p.limit !== null && <> of {p.limit}</>} listing{n === 1 && p.limit === null ? "" : "s"} on sale on your {p.name} plan. <a href="/seller/membership">Change plan</a></p>; })()}
-      <div class="page-head"><h1>Listings</h1><div class="inline"><a class="btn ghost" href="/seller/listings/import">Upload several at once</a><a class="btn" href="/seller/listings/new">Add a listing</a></div></div>
+      <div class="page-head"><h1>Listings</h1><div class="inline"><a class="btn ghost" href="/seller/listings/import/etsy">Bring across from Etsy</a><a class="btn ghost" href="/seller/listings/import">Upload several at once</a><a class="btn" href="/seller/listings/new">Add a listing</a></div></div>
       {results.length === 0 && <p class="empty">You have no listings yet.</p>}
       {results.map((l) => (
         <a class="row-link" href={`/seller/listings/${l.id}`}>
@@ -723,6 +723,7 @@ async function ImportPage(c: Ctx, result?: { errors: string[]; fileName?: string
     <>
       <p><a href="/seller/listings">← All listings</a></p>
       <h1>Upload several listings at once</h1>
+      <p class="muted">Moving from Etsy? <a href="/seller/listings/import/etsy">Bring your Etsy listings across</a> instead, photos included.</p>
       <ol class="ticks">
         <li><a href="/seller/listings/import/template.csv">Download the template</a> and open it in Excel, Numbers or Google Sheets.</li>
         <li>Fill in one row per item. Leave the heading row as it is. Rows starting “{EXAMPLE_PREFIX}” are ignored, so you can leave or delete them.</li>
@@ -844,6 +845,268 @@ app.post("/seller/listings/import", async (c) => {
   );
   const drafts = good.filter((g) => g.status === "draft").length;
   setFlash(c, "ok", `${good.length} listing${good.length === 1 ? "" : "s"} uploaded${drafts ? ` (${drafts} as draft${drafts === 1 ? "" : "s"})` : ""}. Open each one to add photos.`);
+  return c.redirect("/seller/listings");
+});
+
+// ---------- Bring listings across from Etsy ----------
+
+const ETSY_MAX_ROWS = 300;
+const ETSY_PHOTO_STEP = 5;
+
+/** Etsy's file writes some characters as HTML entities. */
+const decodeEntities = (s: string) =>
+  s
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Math.min(+n, 0x10ffff)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(Math.min(parseInt(n, 16), 0x10ffff)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+
+/** Only photos held on Etsy's own image servers are copied. */
+function etsyPhotoUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" && !u.port && !u.username && (u.hostname === "etsystatic.com" || u.hostname.endsWith(".etsystatic.com")) ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function EtsyPage(c: Ctx, result?: { errors: string[]; fileName?: string }, v?: { category_id?: number; postage?: string; status?: string; photos?: boolean }) {
+  const { results: cats } = await c.env.DB.prepare("SELECT id, name FROM categories ORDER BY position, id").all<{ id: number; name: string }>();
+  return (
+    <>
+      <p><a href="/seller/listings">← All listings</a></p>
+      <h1>Bring your listings across from Etsy</h1>
+      <p>Etsy lets you download a file of everything you have for sale. Upload that file here and we will create a listing for each item, with its title, description, price, stock, tags, options and photos.</p>
+      <h2>Get your file from Etsy</h2>
+      <ol class="ticks">
+        <li>Sign in to Etsy on a computer and open <b>Shop Manager</b>.</li>
+        <li>Choose <b>Settings</b>, then <b>Options</b>, then the <b>Download Data</b> tab.</li>
+        <li>Under <b>Currently for Sale Listings</b>, press <b>Download CSV</b>. The file is usually called EtsyListingsDownload.csv.</li>
+        <li>Upload that file below, just as it is. There is no need to open or change it.</li>
+      </ol>
+      {result && result.errors.length > 0 && (
+        <div class="flash err">
+          <b>Nothing was brought across.</b>
+          <ul>{result.errors.map((e) => <li>{e}</li>)}</ul>
+        </div>
+      )}
+      <form method="post" action="/seller/listings/import/etsy" enctype="multipart/form-data" class="form panel">
+        <label class="field">
+          <span>Your Etsy listings file</span>
+          <input type="file" name="file" accept=".csv,text/csv" required />
+          <small>Up to {ETSY_MAX_ROWS} listings at a time. Items you already have here with the same title are left alone, so it is safe to upload the same file again.</small>
+        </label>
+        <label class="field">
+          <span>Category for these items</span>
+          <select name="category_id" required>
+            <option value="">Choose a category</option>
+            {cats.map((x) => <option value={x.id} selected={v?.category_id === x.id}>{x.name}</option>)}
+          </select>
+          <small>Etsy's file does not say which category each item is in. Pick the one that fits most of them; you can change any item afterwards.</small>
+        </label>
+        <label class="field">
+          <span>UK postage for each item (£)</span>
+          <input type="text" name="postage" inputmode="decimal" value={v?.postage ?? ""} placeholder="3.95" required />
+          <small>Etsy's file does not include postage. Enter 0 for free postage. You can change any item afterwards.</small>
+        </label>
+        <fieldset class="field">
+          <legend>When they arrive</legend>
+          <label class="check"><input type="radio" name="status" value="draft" checked={v?.status !== "active"} /> Save them as drafts so I can check each one first (recommended)</label>
+          <label class="check"><input type="radio" name="status" value="active" checked={v?.status === "active"} /> Put them on sale straight away</label>
+        </fieldset>
+        <label class="check"><input type="checkbox" name="photos" value="1" checked={v ? !!v.photos : true} /> Copy my photos across from Etsy</label>
+        <label class="check"><input type="checkbox" name="mine" value="1" required /> These are my own listings, and the photos and wording are mine to use.</label>
+        <button class="btn">Bring my listings across</button>
+      </form>
+      <h2>What comes across</h2>
+      <ul>
+        <li><b>Title, description, price, stock, tags and SKU.</b> Materials are added to the end of the description.</li>
+        <li><b>Variations</b> such as size or colour arrive as options for the buyer to pick from. If your sizes have different prices or their own stock, open the listing and set them up under Variations.</li>
+        <li><b>Photos</b> are copied a few at a time after the upload. Keep the page open until it says it has finished.</li>
+        <li><b>Not included:</b> categories, postage, reviews, sales history and videos, because Etsy's file does not contain them.</li>
+      </ul>
+    </>
+  );
+}
+
+app.get("/seller/listings/import/etsy", async (c) => shell(c, "Bring listings from Etsy", "/seller/listings", await EtsyPage(c)));
+
+app.post("/seller/listings/import/etsy", async (c) => {
+  const shop = c.get("shop")!;
+  const db = c.env.DB;
+  const f = await c.req.parseBody();
+  const file = f.file;
+  const wantPhotos = f.photos === "1";
+  const wantActive = f.status === "active";
+  const kept = { category_id: int(f.category_id), postage: str(f.postage, 12), status: wantActive ? "active" : "draft", photos: wantPhotos };
+  const fail = async (errors: string[], fileName?: string) => shell(c, "Bring listings from Etsy", "/seller/listings", await EtsyPage(c, { errors, fileName }, kept));
+  if (!(file instanceof File) || file.size === 0) return fail(["Please choose the file you downloaded from Etsy."]);
+  if (file.size > 5 * 1024 * 1024) return fail(["That file is larger than 5 MB, which is bigger than an Etsy listings file should be."]);
+  if (/\.(xlsx?|numbers|ods)$/i.test(file.name)) return fail(["That is a spreadsheet file. Please upload the CSV file exactly as Etsy gave it to you."]);
+  if (f.mine !== "1") return fail(["Please tick the box to confirm these are your own listings."]);
+  if (!Number.isFinite(kept.category_id) || !(await db.prepare("SELECT 1 AS x FROM categories WHERE id = ?").bind(kept.category_id).first())) return fail(["Please choose a category."]);
+  const postage = toPence(kept.postage);
+  if (postage === null) return fail(["Please enter the postage as an amount such as 3.95, or 0 for free postage."]);
+
+  const rows = parseCsv(decodeCsv(await file.arrayBuffer()));
+  const header = (rows[0] ?? []).map((h) => h.trim().toUpperCase().replace(/[\s_]+/g, " "));
+  const at = (name: string) => header.indexOf(name);
+  if (at("TITLE") < 0 || at("PRICE") < 0)
+    return fail(["That does not look like Etsy's listings file. It should have headings such as TITLE, DESCRIPTION and PRICE. Follow the steps above to download it again from Etsy."]);
+
+  const existing = new Set(
+    (await db.prepare("SELECT lower(title) AS t FROM listings WHERE shop_id = ? AND status != 'removed'").bind(shop.id).all<{ t: string }>()).results.map((x) => x.t)
+  );
+  type EtsyRow = { title: string; description: string; price_pence: number; stock: number; sku: string; tags: string; options: ListingOption[]; photos: string[] };
+  const good: EtsyRow[] = [];
+  let already = 0, badPrice = 0, leftForLater = 0, foreign = "";
+  for (const r of rows.slice(1)) {
+    const get = (name: string) => (at(name) >= 0 ? decodeEntities(r[at(name)] ?? "").trim() : "");
+    const title = get("TITLE").replace(/\s+/g, " ").slice(0, 120).trim();
+    if (!title) continue;
+    if (existing.has(title.toLowerCase())) { already++; continue; }
+    const price = toPence(get("PRICE"));
+    if (!price || price < 50) { badPrice++; continue; }
+    if (good.length >= ETSY_MAX_ROWS) { leftForLater++; continue; }
+    existing.add(title.toLowerCase());
+    const currency = get("CURRENCY CODE").toUpperCase();
+    if (currency && currency !== "GBP") foreign = currency;
+    let description = get("DESCRIPTION").replace(/\r\n?/g, "\n") || title;
+    const materials = get("MATERIALS").split(",").map((s) => s.replace(/_/g, " ").trim()).filter(Boolean).join(", ");
+    if (materials && description.length + materials.length + 13 <= 5000) description += "\n\nMaterials: " + materials;
+    const options: ListingOption[] = [];
+    for (const n of [1, 2]) {
+      const label = (get("VARIATION " + n + " NAME") || get("VARIATION " + n + " TYPE")).replace(/_/g, " ").slice(0, 40).trim();
+      const choices = [...new Set(get("VARIATION " + n + " VALUES").split(",").map((s) => s.trim().slice(0, 60)).filter(Boolean))].slice(0, 20);
+      if (label && choices.length >= 2 && !options.some((o) => o.label.toLowerCase() === label.toLowerCase())) options.push({ label, kind: "choice", choices, required: true });
+    }
+    const photos: string[] = [];
+    if (wantPhotos)
+      for (let i = 1; i <= 10 && photos.length < MAX_IMAGES; i++) {
+        const u = etsyPhotoUrl(get("IMAGE" + i) || get("IMAGE " + i));
+        if (u && !photos.includes(u)) photos.push(u);
+      }
+    const stockRaw = parseInt(get("QUANTITY"), 10);
+    good.push({
+      title,
+      description: description.slice(0, 5000),
+      price_pence: price,
+      stock: Number.isFinite(stockRaw) ? Math.max(0, Math.min(9999, stockRaw)) : 1,
+      sku: (get("SKU").split(",")[0] ?? "").trim().slice(0, 40),
+      tags: storeTags(cleanTags(get("TAGS").replace(/_/g, " ")).slice(0, MAX_TAGS)),
+      options,
+      photos,
+    });
+  }
+  if (good.length === 0) {
+    if (already) return fail(["Every item in that file (" + already + ") is already in your shop here, so there was nothing new to bring across."]);
+    return fail([badPrice ? "None of the items in that file has a price we could read." : "There are no listings in that file. Etsy only includes items that are currently for sale."]);
+  }
+
+  // Only as many go on sale as the membership plan has room for; the rest arrive as drafts.
+  let room = 0;
+  if (wantActive) {
+    const plan = planOf(shop);
+    room = plan.limit === null ? good.length : Math.max(0, plan.limit - (await activeListings(db, shop.id)));
+  }
+  const live = Math.min(room, good.length);
+  const made = await db.batch(
+    good.map((g, i) =>
+      db.prepare("INSERT INTO listings (shop_id, title, description, category_id, price_pence, postage_pence, stock, status, sku, tags, options_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id")
+        .bind(shop.id, g.title, g.description, kept.category_id, g.price_pence, postage, g.stock, i < live ? "active" : "draft", g.sku, g.tags, g.options.length ? JSON.stringify(g.options) : "")
+    )
+  );
+  const waiting: [number, string, number][] = [];
+  made.forEach((res, i) => {
+    const id = (res.results[0] as { id: number } | undefined)?.id;
+    if (id) good[i].photos.forEach((url, pos) => waiting.push([id, url, pos]));
+  });
+  for (let i = 0; i < waiting.length; i += 20) {
+    const part = waiting.slice(i, i + 20);
+    await db.prepare("INSERT INTO listing_import_images (shop_id, listing_id, url, position) VALUES " + part.map(() => "(?, ?, ?, ?)").join(", "))
+      .bind(...part.flatMap(([id, url, pos]) => [shop.id, id, url, pos]))
+      .run();
+  }
+
+  const n = (count: number, word: string) => count + " " + word + (count === 1 ? "" : "s");
+  const notes = [n(good.length, "listing") + " brought across from Etsy" + (wantActive ? " (" + live + " on sale, " + (good.length - live) + " as drafts)" : " as drafts") + "."];
+  if (wantActive && live < good.length) notes.push("Your " + planOf(shop).name + " plan had room for " + live + " more on sale; the rest are drafts.");
+  if (already) notes.push(n(already, "item") + " already here " + (already === 1 ? "was" : "were") + " left alone.");
+  if (badPrice) notes.push(n(badPrice, "item") + " had no readable price and " + (badPrice === 1 ? "was" : "were") + " skipped.");
+  if (leftForLater) notes.push(n(leftForLater, "more item") + " did not fit this time. Upload the same file again to bring the next ones across.");
+  if (foreign) notes.push("Your Etsy prices are in " + foreign + ". The numbers were copied as pounds, so please check each price.");
+  setFlash(c, "ok", notes.join(" "));
+  return c.redirect(waiting.length ? "/seller/listings/import/etsy/photos" : "/seller/listings");
+});
+
+/** Copies a few waiting photos each time the page loads, then reloads itself until none are left. */
+app.get("/seller/listings/import/etsy/photos", async (c) => {
+  const shop = c.get("shop")!;
+  const db = c.env.DB;
+  const { results: batch } = await db.prepare(
+    "SELECT w.id, w.listing_id, w.url, (SELECT COUNT(*) FROM listing_images i WHERE i.listing_id = w.listing_id) AS have FROM listing_import_images w JOIN listings l ON l.id = w.listing_id WHERE w.shop_id = ? AND w.state = 'waiting' AND l.shop_id = ? AND l.status != 'removed' ORDER BY w.id LIMIT ?"
+  ).bind(shop.id, shop.id, ETSY_PHOTO_STEP).all<{ id: number; listing_id: number; url: string; have: number }>();
+  const added = new Map<number, number>();
+  for (const w of batch) {
+    let ok = false;
+    const have = w.have + (added.get(w.listing_id) ?? 0);
+    const url = etsyPhotoUrl(w.url);
+    if (url && have < MAX_IMAGES) {
+      try {
+        const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000) });
+        if (res.status === 200 && Number(res.headers.get("content-length") ?? 0) <= MAX_IMAGE_BYTES) {
+          const data = await res.arrayBuffer();
+          const kind = data.byteLength <= MAX_IMAGE_BYTES ? sniffImage(new Uint8Array(data.slice(0, 12))) : null;
+          if (kind) {
+            const key = "listings/" + shop.id + "/" + crypto.randomUUID() + "." + kind.ext;
+            await c.env.IMAGES.put(key, data, { httpMetadata: { contentType: kind.type } });
+            await db.prepare("INSERT INTO listing_images (listing_id, r2_key, position) VALUES (?, ?, ?)").bind(w.listing_id, key, have).run();
+            added.set(w.listing_id, (added.get(w.listing_id) ?? 0) + 1);
+            ok = true;
+          }
+        } else await res.body?.cancel();
+      } catch {
+        // counted as a photo that could not be copied
+      }
+    }
+    await db.prepare("UPDATE listing_import_images SET state = ? WHERE id = ?").bind(ok ? "copied" : "failed", w.id).run();
+  }
+  const count = await db.prepare(
+    "SELECT COALESCE(SUM(state = 'waiting'), 0) AS waiting, COALESCE(SUM(state = 'copied'), 0) AS copied, COALESCE(SUM(state = 'failed'), 0) AS failed FROM listing_import_images WHERE shop_id = ?"
+  ).bind(shop.id).first<{ waiting: number; copied: number; failed: number }>();
+  const waiting = batch.length ? count!.waiting : 0; // anything still "waiting" with no batch belongs to deleted listings
+  const total = waiting + count!.copied + count!.failed;
+  if (total === 0) return c.redirect("/seller/listings");
+  if (waiting > 0) {
+    c.header("Refresh", "1");
+    return shell(c, "Copying photos", "/seller/listings",
+      <>
+        <h1>Copying your photos from Etsy</h1>
+        <p><b>{count!.copied + count!.failed} of {total}</b> done. Please keep this page open; it moves on by itself.</p>
+        <progress max={total} value={count!.copied + count!.failed}></progress>
+        <p><a class="btn ghost" href="/seller/listings/import/etsy/photos">Continue</a></p>
+        <form method="post" action="/seller/listings/import/etsy/photos/stop"><button class="btn ghost small">Stop copying photos</button></form>
+      </>
+    );
+  }
+  await db.prepare("DELETE FROM listing_import_images WHERE shop_id = ?").bind(shop.id).run();
+  return shell(c, "Photos copied", "/seller/listings",
+    <>
+      <h1>Your photos are across</h1>
+      <p><b>{count!.copied}</b> photo{count!.copied === 1 ? " was" : "s were"} copied from Etsy.</p>
+      {count!.failed > 0 && <p class="flash err">{count!.failed} photo{count!.failed === 1 ? "" : "s"} could not be copied, for example because Etsy no longer has {count!.failed === 1 ? "it" : "them"} or the file is larger than 5 MB. Open those listings to add photos yourself.</p>}
+      <p><a class="btn" href="/seller/listings">See my listings</a></p>
+    </>
+  );
+});
+
+app.post("/seller/listings/import/etsy/photos/stop", async (c) => {
+  await c.env.DB.prepare("DELETE FROM listing_import_images WHERE shop_id = ?").bind(c.get("shop")!.id).run();
+  setFlash(c, "ok", "Stopped copying photos. The photos already copied have been kept.");
   return c.redirect("/seller/listings");
 });
 

@@ -652,6 +652,43 @@ r = await guest.get("/c/ceramics?sort=best");
 check("browsing a category has no best match choice and starts on newest", !r.text.includes(">Best match</option>") && /<option value="new" selected/.test(r.text) && (await guest.get("/c/ceramics?sort=low")).status === 200);
 check("an unknown sort falls back safely", (await sorted(stamp, "zzz")).includes("/item/"));
 
+// Bringing listings across from Etsy
+const etsyCats = [...(await seller.get("/seller/listings/import/etsy")).text.matchAll(/<option value="(\d+)"/g)].map((m) => m[1]);
+const etsyUpload = (text, over = {}) => {
+  const fd = new FormData();
+  fd.append("file", new File([text], "EtsyListingsDownload.csv", { type: "text/csv" }));
+  for (const [k, val] of Object.entries({ category_id: etsyCats[0], postage: "3.50", status: "draft", mine: "1", ...over })) if (val !== null) fd.set(k, val);
+  return seller.post("/seller/listings/import/etsy", fd);
+};
+const etsyHead = "TITLE,DESCRIPTION,PRICE,CURRENCY_CODE,QUANTITY,TAGS,MATERIALS,IMAGE1,IMAGE2,IMAGE3,IMAGE4,IMAGE5,IMAGE6,IMAGE7,IMAGE8,IMAGE9,IMAGE10,VARIATION 1 TYPE,VARIATION 1 NAME,VARIATION 1 VALUES,VARIATION 2 TYPE,VARIATION 2 NAME,VARIATION 2 VALUES,SKU";
+const etsyRow = (o) => [o.title, o.desc ?? "Made by hand.", o.price ?? "18.00", o.cur ?? "GBP", o.qty ?? "3", o.tags ?? "", o.mat ?? "", o.img1 ?? "", o.img2 ?? "", "", "", "", "", "", "", "", "", o.v1t ?? "", o.v1n ?? "", o.v1v ?? "", "", "", "", o.sku ?? ""].map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(",");
+const etsyA = "Etsy felted hare " + stamp, etsyB = "Etsy slate coaster " + stamp;
+check("Etsy page explains how to get the file", (await seller.get("/seller/listings/import/etsy")).text.includes("Download Data") && (await seller.get("/seller/listings")).text.includes('href="/seller/listings/import/etsy"'));
+check("Etsy upload needs a signed-in seller", (await guest.post("/seller/listings/import/etsy", new FormData())).path.startsWith("/login"));
+r = await etsyUpload("title,price\nSomething,5\n".replace("title,price", "name,cost"));
+check("a file that is not from Etsy is refused", r.text.includes("does not look like Etsy"));
+r = await etsyUpload(etsyHead + "\n" + etsyRow({ title: etsyA }), { category_id: "" });
+check("Etsy upload needs a category and the ownership tick", r.text.includes("choose a category") && (await etsyUpload(etsyHead + "\n" + etsyRow({ title: etsyA }), { mine: null })).text.includes("your own listings"));
+r = await etsyUpload(etsyHead + "\n" + [
+  etsyRow({ title: etsyA.replace("hare", "&quot;hare&quot;").replace(/"/g, '""'), desc: "Needle felted &amp; stitched.\nStands 12cm tall.", price: "32.50", qty: "4", tags: "needle_felt,hare,cumbria_gift", mat: "wool,wire", v1t: "Colour", v1n: "Colour", v1v: "Brown,Grey,White", sku: "HARE-1,HARE-2", img1: "https://evil.example.com/a.jpg" }),
+  etsyRow({ title: etsyB, price: "9", qty: "12" }),
+  etsyRow({ title: "Etsy no price " + stamp, price: "" }),
+].join("\n"));
+const etsyTitleA = etsyA.replace("hare", '"hare"');
+const sellerList = (await seller.get("/seller/listings")).text;
+check("Etsy listings arrive as drafts and bad rows are skipped", r.path === "/seller/listings" && r.text.includes("2 listings brought across from Etsy as drafts") && r.text.includes("1 item had no readable price") && sellerList.includes(etsyB) && !sellerList.includes("Etsy no price " + stamp));
+const etsyIds = [...new Set([...sellerList.matchAll(/\/seller\/listings\/(\d+)/g)].map((m) => m[1]))];
+let etsyEdit = "";
+for (const id of etsyIds.slice(0, 6)) { const t = (await seller.get("/seller/listings/" + id)).text; if (t.includes("Etsy felted")) { etsyEdit = t; break; } }
+check("Etsy details come across: wording, price, stock, tags, materials, SKU and options", etsyEdit.includes("Needle felted &amp; stitched.") && etsyEdit.includes("Materials: wool, wire") && etsyEdit.includes('value="32.50"') && etsyEdit.includes("needle felt") && etsyEdit.includes('value="HARE-1"') && etsyEdit.includes("Brown, Grey, White") && etsyEdit.includes("&quot;hare&quot;") && etsyEdit.includes('value="3.50"'));
+check("photos from anywhere but Etsy are not fetched", !etsyEdit.includes("/img/listings/"));
+r = await etsyUpload(etsyHead + "\n" + etsyRow({ title: etsyTitleA.replace(/"/g, "&quot;") }) + "\n" + etsyRow({ title: etsyB }));
+check("uploading the same Etsy file again adds nothing", r.text.includes("already in your shop here"));
+r = await etsyUpload(etsyHead + "\n" + etsyRow({ title: "Etsy dollars " + stamp, cur: "USD", img1: "https://i.etsystatic.com/0/r/il/000000/0/il_fullxfull.0_zz" + stamp + ".jpg" }), { photos: "1" });
+check("Etsy upload moves on to copying photos", r.path === "/seller/listings/import/etsy/photos" && r.text.includes("prices are in USD"));
+for (let i = 0; i < 4 && !r.text.includes("Your photos are across") && r.path !== "/seller/listings"; i++) r = await seller.get("/seller/listings/import/etsy/photos");
+check("a photo Etsy does not have is reported, not saved", r.text.includes("could not be copied") && (await seller.get("/seller/listings/import/etsy/photos")).path === "/seller/listings");
+
 // Privacy and GDPR statement
 r = await guest.get("/help/privacy");
 check("privacy and GDPR statement loads", r.status === 200 && r.text.includes("Privacy and GDPR statement") && r.text.includes("Your rights") && r.text.includes("Information Commissioner") && !r.text.includes("Placeholder"));
