@@ -54,8 +54,6 @@ export type Shop = {
   collection_enabled: number;
   /** Where and when to collect, written by the seller. */
   collection_info: string;
-  /** Membership plan key, see lib/plans.ts. */
-  plan: string;
   trial_ends_at: string | null;
   stripe_customer_id: string | null;
   stripe_subscription_id: string | null;

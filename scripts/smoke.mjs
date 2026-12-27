@@ -528,34 +528,16 @@ if (googleOn) {
   check("cancelling at Google returns to sign in without an account", back.status === 303 && back.headers.get("location") === "/login?next=%2Faccount" && !(back.headers.get("set-cookie") ?? "").includes("sid="));
 } else console.log("SKIP  Google sign-in redirect checks (no GOOGLE_CLIENT_ID in .dev.vars)");
 
-// Membership plans and listing limits
+// Membership: one price, unlimited listings
 r = await seller.get("/seller/membership");
-const onSaleNow = +(r.text.match(/You have <b>(\d+)<\/b>/)?.[1] ?? NaN);
-check("membership page shows the four plans and current use", r.text.includes("Starter") && r.text.includes("£5.00") && r.text.includes("£10.00") && r.text.includes("£20.00") && r.text.includes("£40.00") && r.text.includes("Unlimited listings") && r.text.includes("Your plan") && onSaleNow > 0 && r.text.includes("of 50"));
-check("sell page shows plan prices", (await guest.get("/sell")).text.includes("50 listings for £5.00") || (await guest.get("/help/selling")).text.includes("£40.00 for unlimited"));
-const fillRows = (n, status) => Array.from({ length: n }, (_, i) => `Plan filler ${i} ${stamp},ceramics,Filler item,5,,1,1,${status}\r\n`).join("");
-r = await csvUpload(tplText + fillRows(51 - onSaleNow, "active"));
-check("bulk upload cannot go over the plan's limit", r.text.includes("Starter plan covers 50 listings") && !(await seller.get("/seller/listings")).text.includes("Plan filler 0 " + stamp));
-r = await csvUpload(tplText + fillRows(50 - onSaleNow, "active"));
-check("bulk upload can fill the plan exactly", r.text.includes("listings uploaded") && (await seller.get("/seller/membership")).text.includes("You have <b>50</b> of 50"));
-const overForm = (status) => { const fd = form(); fd.delete("images"); fd.set("title", "One too many " + stamp); fd.set("sale_price", ""); fd.set("status", status); return fd; };
-r = await seller.post("/seller/listings", overForm("active"));
-check("a listing over the limit cannot go on sale", r.text.includes("Starter plan covers 50 listings on sale and you already have 50"));
-r = await seller.post("/seller/listings", overForm("draft"));
-const overId = r.path.match(/\/seller\/listings\/(\d+)/)?.[1];
-check("it can still be saved as a draft", !!overId && r.text.includes("Listing created"));
-r = await seller.post("/seller/listings/" + listing2, (() => { const fd = form(); fd.delete("images"); fd.set("title", "Small glazed bowl " + stamp); fd.set("sale_price", ""); fd.set("price", "16.00"); return fd; })());
-check("listings already on sale can still be edited at the limit", r.text.includes("Listing saved"));
-r = await seller.post("/seller/membership/change", { plan: "maker" });
-check("seller can move up a plan", r.text.includes("You are now on the Maker plan") && r.text.includes("of 100"));
-r = await seller.post("/seller/listings/" + overId, overForm("active"));
-check("the bigger plan allows more listings on sale", r.text.includes("Listing saved") && (await seller.get("/seller/membership")).text.includes("You have <b>51</b> of 100"));
-r = await seller.post("/seller/membership/change", { plan: "starter" });
-check("moving down is refused while over the smaller limit", r.text.includes("Take 1 off sale first") && r.text.includes("of 100"));
-r = await seller.post("/seller/membership/change", { plan: "unlimited" });
-check("unlimited plan has no listing limit", r.text.includes("You are now on the Unlimited plan") && !r.text.includes("of 100"));
-check("only the shop owner can change its plan", (await buyer.post("/seller/membership/change", { plan: "starter" })).path !== "/seller/membership" && (await seller.get("/seller/membership")).text.includes("Unlimited</b> plan"));
-check("admin sees each shop's plan", (await admin.get("/admin")).text.includes("(unlimited)"));
+check("membership is one price with unlimited listings", r.text.includes("£5.00</b> a month") && r.text.includes("unlimited listings") && r.text.includes("Free until") && !/£(10|20|40)\.00|Starter|Move up/.test(r.text));
+const sellPages = (await guest.get("/sell")).text + (await guest.get("/help/selling")).text;
+check("sell and fees pages show the one price", (sellPages.match(/£5\.00 a month/g) ?? []).length === 2 && !/£(10|20|40)\.00/.test(sellPages));
+r = await csvUpload(tplText + Array.from({ length: 60 }, (_, i) => `Filler ${i} ${stamp},ceramics,Filler item,5,,1,1,active\r\n`).join(""));
+check("a shop can have more than 50 listings on sale", r.text.includes("60 listings uploaded"));
+r = await seller.post("/seller/listings", (() => { const fd = form(); fd.delete("images"); fd.set("title", "One more " + stamp); return fd; })());
+check("and add more one at a time", r.text.includes("Listing created") && /selected=""[^>]*>On sale|value="active" selected/.test(r.text));
+check("the old plan change is gone", (await seller.post("/seller/membership/change", { plan: "maker" })).status === 404);
 
 // Makers' own events
 const dayFrom = (n) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);

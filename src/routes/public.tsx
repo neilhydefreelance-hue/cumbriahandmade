@@ -5,7 +5,6 @@ import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../
 import { CARD_SELECT, CATEGORIES_NAV, Card, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
 import { shopDeleted } from "../lib/shops";
-import { PLANS } from "../lib/plans";
 import { appearanceDates, upcomingAppearances } from "./appearances";
 import { cleanTags, listTags, shopSocials } from "../lib/social";
 
@@ -623,12 +622,12 @@ const HELP: Record<string, { title: string; body: any }> = {
   },
   selling: {
     title: "Seller guide & fees",
-    body: (
+    body: (c: Ctx) => (
       <>
         <h2>Who can sell</h2>
         <p>Makers based in Cumbria selling items they make themselves. Apply for a shop and we will review your application.</p>
         <h2>What it costs</h2>
-        <p>Your first 3 months are free. After that you choose a monthly plan by how many listings you want on sale at once: {PLANS.map((p) => `${p.name}, ${gbp(p.pence)} for ${p.limit === null ? "unlimited" : `up to ${p.limit}`} listings`).join("; ")}. Drafts do not count, and you can move between plans at any time. We take no commission and charge no fee per listing. Card-processing fees charged by the payment provider are deducted from each sale.</p>
+        <p>Your first 3 months are free. After that a shop is {gbp(int(c.env.SHOP_FEE_PENCE))} a month, with unlimited listings. We take no commission and charge no fee per listing. Card-processing fees charged by the payment provider are deducted from each sale.</p>
         <h2>Getting paid</h2>
         <p>Payments from buyers are paid out to your bank account by our payment provider, Stripe, which will ask you to verify your identity when you set up payouts.</p>
         <p><a class="btn" href="/sell">Apply to open a shop</a></p>
