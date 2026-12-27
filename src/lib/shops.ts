@@ -70,6 +70,7 @@ export async function deleteShop(env: Env, shop: Shop): Promise<string[]> {
     byShop("DELETE FROM discount_codes WHERE shop_id = ?"),
     byShop("DELETE FROM cart_discounts WHERE shop_id = ?"),
     byShop("DELETE FROM cart_collect WHERE shop_id = ?"),
+    byShop("DELETE FROM cart_express WHERE shop_id = ?"),
     byShop("DELETE FROM shop_favourites WHERE shop_id = ?"),
     byShop("DELETE FROM shop_appearances WHERE shop_id = ?"),
     // The Stripe ids stay: they tie past sales to their payouts, and stop a second free trial.

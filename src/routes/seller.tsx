@@ -472,10 +472,13 @@ async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: 
         <div class="cols">
           <Field label="Price (£)" name="price" value={pounds(l?.price_pence)} required placeholder="24.00" />
           <Field label="Sale price (£, optional)" name="sale_price" value={pounds(l?.sale_price_pence)} placeholder="" hint="Shown with the normal price crossed out." />
-          <Field label="UK postage (£)" name="postage" value={l ? (l.postage_pence / 100).toFixed(2) : ""} required placeholder="3.50" hint="Enter 0 for free postage." />
           <Field label="Number in stock" name="stock" type="number" min="0" value={l?.stock ?? 1} required />
         </div>
-        <Field label="Postage for each extra item (£, optional)" name="postage_extra" value={l?.postage_extra_pence ? (l.postage_extra_pence / 100).toFixed(2) : ""} placeholder="0.00" hint="Added for every further item from your shop in the same order, including more of this one. Leave empty to charge nothing extra." />
+        <div class="cols">
+          <Field label="Standard UK postage (£)" name="postage" value={l ? (l.postage_pence / 100).toFixed(2) : ""} required placeholder="3.50" hint="Enter 0 for free postage." />
+          <Field label="Express UK postage (£, optional)" name="express_postage" value={l && l.express_postage_pence !== null ? (l.express_postage_pence / 100).toFixed(2) : ""} placeholder="7.50" hint="Leave empty if you do not offer it." />
+        </div>
+        <Field label="Postage for each extra item (£, optional)" name="postage_extra" value={l?.postage_extra_pence ? (l.postage_extra_pence / 100).toFixed(2) : ""} placeholder="0.00" hint="Added for every further item from your shop in the same order, including more of this one, by standard or express. Leave empty to charge nothing extra." />
         <Field label="Tags (optional)" name="tags" value={listTags(l?.tags).join(", ")} maxlength={400} placeholder="wool, hand-dyed, blue, gift for her" hint={`Up to ${MAX_TAGS} keywords, colours or materials, separated by commas. They help buyers find your item in search.`} />
         <Field label="Your SKU (optional)" name="sku" value={l?.sku} maxlength={40} placeholder="MUG-SPK-01" hint="Your own stock code, if you use one. Only you see it: on your listings and on each order." />
         <div class="panel">
@@ -569,6 +572,7 @@ async function saveListing(c: Ctx, id: number | null) {
   const existing = id ? await db.prepare("SELECT * FROM listings WHERE id = ? AND shop_id = ? AND status != 'removed'").bind(id, shop.id).first<any>() : null;
   if (id && !existing) return c.notFound();
   const saleRaw = str(one(f.sale_price), 12);
+  const expressRaw = str(one(f.express_postage), 12);
   const v = {
     id,
     title: str(one(f.title), 120),
@@ -577,6 +581,7 @@ async function saveListing(c: Ctx, id: number | null) {
     price_pence: toPence(one(f.price)),
     sale_price_pence: saleRaw ? toPence(saleRaw) : null,
     postage_pence: toPence(one(f.postage)),
+    express_postage_pence: expressRaw ? toPence(expressRaw) : null,
     stock: int(one(f.stock)),
     sku: str(one(f.sku), 40),
     postage_extra_pence: str(one(f.postage_extra), 12) ? toPence(one(f.postage_extra)) : 0,
@@ -609,6 +614,7 @@ async function saveListing(c: Ctx, id: number | null) {
   if (!v.price_pence || v.price_pence < 50) return fail("Please enter a price of at least £0.50, for example 24.00.");
   if (saleRaw && (!v.sale_price_pence || v.sale_price_pence < 50 || v.sale_price_pence >= v.price_pence)) return fail("The sale price must be lower than the normal price.");
   if (v.postage_pence === null) return fail("Please enter the postage price, or 0 for free postage.");
+  if (expressRaw && (v.express_postage_pence === null || v.express_postage_pence < v.postage_pence)) return fail("Express postage should be a price no lower than standard postage, or left empty if you do not offer it.");
   if (!(v.stock >= 0 && v.stock <= 9999)) return fail("Please enter how many you have in stock.");
   if (v.status === "active" && existing?.suspended) return fail(`This listing has been suspended by ${c.env.SITE_NAME}, so it cannot go on sale. You can save it as a draft. Please contact us once you have put things right.`);
   if (v.status === "active" && existing?.status !== "active") {
@@ -617,7 +623,7 @@ async function saveListing(c: Ctx, id: number | null) {
     if (plan.limit !== null && onSale >= plan.limit)
       return fail(`Your ${plan.name} plan covers ${plan.limit} listings on sale and you already have ${onSale}. Save this one as a draft, take another listing off sale, or move up a plan on the Membership page.`);
   }
-  if (v.postage_extra_pence === null || v.postage_extra_pence > (v.postage_pence ?? 0)) return fail("The postage for each extra item should be a price no higher than the main postage, or left empty.");
+  if (v.postage_extra_pence === null || v.postage_extra_pence > (v.postage_pence ?? 0)) return fail("The postage for each extra item should be a price no higher than the standard postage, or left empty.");
   const tags = cleanTags(v.tags);
   if (tags.length > MAX_TAGS) return fail(`A listing can have up to ${MAX_TAGS} tags. You have entered ${tags.length}.`);
   if (vars.length) {
@@ -675,7 +681,7 @@ async function saveListing(c: Ctx, id: number | null) {
       .run();
     listingId = res.meta.last_row_id as number;
   }
-  await db.prepare("UPDATE listings SET variation_label = ?, price_varies = ?, options_json = ?, sku = ?, tags = ?, postage_extra_pence = ? WHERE id = ?").bind(vars.length ? variationLabel : "", priceVaries, opts.length ? JSON.stringify(opts) : "", v.sku, storeTags(tags), v.postage_extra_pence, listingId).run();
+  await db.prepare("UPDATE listings SET variation_label = ?, price_varies = ?, options_json = ?, sku = ?, tags = ?, postage_extra_pence = ?, express_postage_pence = ? WHERE id = ?").bind(vars.length ? variationLabel : "", priceVaries, opts.length ? JSON.stringify(opts) : "", v.sku, storeTags(tags), v.postage_extra_pence, v.express_postage_pence, listingId).run();
   const keptVarIds = vars.map((x) => x.id).filter((x): x is number => x !== null);
   for (const old of curVars) if (!keptVarIds.includes(old.id)) await db.prepare("DELETE FROM listing_variations WHERE id = ? AND listing_id = ?").bind(old.id, listingId).run();
   for (let i = 0; i < vars.length; i++) {
@@ -707,17 +713,17 @@ async function saveListing(c: Ctx, id: number | null) {
 
 // ---------- Bulk upload from a spreadsheet ----------
 
-const IMPORT_COLUMNS = ["title", "category", "description", "price", "sale_price", "postage", "stock", "status", "sku"] as const;
+const IMPORT_COLUMNS = ["title", "category", "description", "price", "sale_price", "postage", "stock", "status", "sku", "express_postage"] as const;
 const IMPORT_MAX_ROWS = 200;
 const EXAMPLE_PREFIX = "EXAMPLE:";
 
-type ImportRow = { line: number; title: string; category_id: number; description: string; price_pence: number; sale_price_pence: number | null; postage_pence: number; stock: number; status: "draft" | "active"; sku: string };
+type ImportRow = { line: number; title: string; category_id: number; description: string; price_pence: number; sale_price_pence: number | null; postage_pence: number; stock: number; status: "draft" | "active"; sku: string; express_postage_pence: number | null };
 
 app.get("/seller/listings/import/template.csv", async (c) => {
   const csv = toCsv([
     [...IMPORT_COLUMNS],
-    [`${EXAMPLE_PREFIX} Speckled stoneware mug`, "Ceramics & Pottery", "A hand-thrown mug with a speckled oatmeal glaze. Holds 300ml. Dishwasher safe.", "24.00", "", "3.95", 5, "draft", "MUG-SPK-01"],
-    [`${EXAMPLE_PREFIX} Herdwick wool scarf`, "Textiles & Wool", "Hand-woven from undyed Herdwick wool. 180cm x 25cm.", "45.00", "38.00", "0", 2, "active", ""],
+    [`${EXAMPLE_PREFIX} Speckled stoneware mug`, "Ceramics & Pottery", "A hand-thrown mug with a speckled oatmeal glaze. Holds 300ml. Dishwasher safe.", "24.00", "", "3.95", 5, "draft", "MUG-SPK-01", "7.50"],
+    [`${EXAMPLE_PREFIX} Herdwick wool scarf`, "Textiles & Wool", "Hand-woven from undyed Herdwick wool. 180cm x 25cm.", "45.00", "38.00", "0", 2, "active", "", ""],
   ]);
   return c.body(csv, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="cumbria-handmade-listings-template.csv"' });
 });
@@ -760,9 +766,10 @@ async function ImportPage(c: Ctx, result?: { errors: string[]; fileName?: string
             <tr><td>description</td><td>Materials, size, how it is made, care instructions</td><td>A hand-thrown mug…</td></tr>
             <tr><td>price</td><td>Price in pounds</td><td>24.00</td></tr>
             <tr><td>sale_price</td><td>Optional. A lower price to show as a sale</td><td>20.00</td></tr>
-            <tr><td>postage</td><td>UK postage in pounds. 0 for free postage</td><td>3.95</td></tr>
+            <tr><td>postage</td><td>Standard UK postage in pounds. 0 for free postage</td><td>3.95</td></tr>
             <tr><td>stock</td><td>How many you have</td><td>5</td></tr>
             <tr><td>sku</td><td>Optional. Your own stock code</td><td>MUG-SPK-01</td></tr>
+            <tr><td>express_postage</td><td>Optional. Express UK postage in pounds. Blank if you do not offer it</td><td>7.50</td></tr>
             <tr><td>status</td><td><b>draft</b> (hidden until you are ready) or <b>active</b> (on sale straight away). Blank means draft</td><td>draft</td></tr>
           </tbody>
         </table>
@@ -786,7 +793,7 @@ app.post("/seller/listings/import", async (c) => {
   if (rows.length === 0) return fail(["The file is empty."], file.name);
   const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
   const col = Object.fromEntries(IMPORT_COLUMNS.map((name) => [name, header.indexOf(name)])) as Record<(typeof IMPORT_COLUMNS)[number], number>;
-  const missing = IMPORT_COLUMNS.filter((name) => col[name] < 0 && !["sale_price", "status", "sku"].includes(name));
+  const missing = IMPORT_COLUMNS.filter((name) => col[name] < 0 && !["sale_price", "status", "sku", "express_postage"].includes(name));
   if (missing.length) return fail([`The heading row is missing: ${missing.join(", ")}. Download the template again and copy your rows into it.`], file.name);
 
   const { results: cats } = await db.prepare("SELECT id, slug, name FROM categories").all<{ id: number; slug: string; name: string }>();
@@ -821,13 +828,16 @@ app.post("/seller/listings/import", async (c) => {
     if (saleRaw && (!sale || sale < 50 || (price !== null && sale >= price))) err(`the sale price “${saleRaw}” should be lower than the price.`);
     const postage = toPence(get("postage") || "0");
     if (postage === null) err(`the postage “${get("postage")}” should be an amount such as 3.95, or 0 for free postage.`);
+    const expressRaw = get("express_postage");
+    const express = expressRaw ? toPence(expressRaw) : null;
+    if (expressRaw && (express === null || (postage !== null && express < postage))) err(`the express postage “${expressRaw}” should be an amount no lower than the postage, or blank if you do not offer it.`);
     const stockRaw = get("stock");
     const stock = /^\d{1,4}$/.test(stockRaw) ? parseInt(stockRaw, 10) : NaN;
     if (Number.isNaN(stock)) err(`the stock “${stockRaw}” should be a whole number.`);
     const statusRaw = get("status").toLowerCase();
     if (statusRaw && statusRaw !== "draft" && statusRaw !== "active") err(`the status “${get("status")}” should be draft or active.`);
     if (errors.length === before)
-      good.push({ line, title, category_id: category_id!, description, price_pence: price!, sale_price_pence: sale, postage_pence: postage!, stock, status: statusRaw === "active" ? "active" : "draft", sku: get("sku").slice(0, 40) });
+      good.push({ line, title, category_id: category_id!, description, price_pence: price!, sale_price_pence: sale, postage_pence: postage!, stock, status: statusRaw === "active" ? "active" : "draft", sku: get("sku").slice(0, 40), express_postage_pence: express });
   });
 
   if (good.length + errors.length === 0) return fail(["There are no listings in the file yet. Add a row for each item under the heading row."], file.name);
@@ -844,8 +854,8 @@ app.post("/seller/listings/import", async (c) => {
   // All rows are valid: create them together, so a failure part-way cannot leave half a file uploaded.
   await db.batch(
     good.map((g) =>
-      db.prepare("INSERT INTO listings (shop_id, title, description, category_id, price_pence, sale_price_pence, postage_pence, stock, status, sku) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(shop.id, g.title, g.description, g.category_id, g.price_pence, g.sale_price_pence, g.postage_pence, g.stock, g.status, g.sku)
+      db.prepare("INSERT INTO listings (shop_id, title, description, category_id, price_pence, sale_price_pence, postage_pence, stock, status, sku, express_postage_pence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(shop.id, g.title, g.description, g.category_id, g.price_pence, g.sale_price_pence, g.postage_pence, g.stock, g.status, g.sku, g.express_postage_pence)
     )
   );
   const drafts = good.filter((g) => g.status === "draft").length;
@@ -1139,7 +1149,7 @@ app.post("/seller/listings/:id/delete", async (c) => {
 
 app.get("/seller/orders", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT so.id, so.status, so.total_pence, so.collection, o.created_at, o.ship_name,
+    `SELECT so.id, so.status, so.total_pence, so.collection, so.express, o.created_at, o.ship_name,
        (SELECT GROUP_CONCAT(oi.quantity || ' × ' || oi.title, ', ') FROM order_items oi WHERE oi.shop_order_id = so.id) AS titles
      FROM shop_orders so JOIN orders o ON o.id = so.order_id
      WHERE so.shop_id = ? AND so.status IN ('paid','dispatched') ORDER BY (so.status = 'paid') DESC, so.id DESC LIMIT 100`
@@ -1157,7 +1167,7 @@ app.get("/seller/orders", async (c) => {
         <a class="row-link" href={`/seller/orders/${o.id}`}>
           <span><b>{orderNo(o.id)}</b> · {fmtDate(o.created_at)}</span>
           <span class="grow muted">{o.titles} · {o.ship_name}</span>
-          {o.status === "paid" ? <span class="tag warn">{o.collection ? "to be collected" : "to post"}</span> : o.collection ? <span class="tag good">collected</span> : <StatusTag s={o.status} />}
+          {o.status === "paid" ? <span class="tag warn">{o.collection ? "to be collected" : o.express ? "to post by express" : "to post"}</span> : o.collection ? <span class="tag good">collected</span> : <StatusTag s={o.status} />}
           <b>{gbp(o.total_pence)}</b>
         </a>
       ))}
@@ -1182,7 +1192,7 @@ app.get("/seller/orders/:id", async (c) => {
     "/seller/orders",
     <>
       <p><a href="/seller/orders">← All orders</a></p>
-      <h1>Order {orderNo(id)} {so.status === "paid" ? <span class="tag warn">{so.collection ? "to be collected" : "to post"}</span> : so.collection ? <span class="tag good">collected</span> : <StatusTag s={so.status} />}</h1>
+      <h1>Order {orderNo(id)} {so.status === "paid" ? <span class="tag warn">{so.collection ? "to be collected" : so.express ? "to post by express" : "to post"}</span> : so.collection ? <span class="tag good">collected</span> : <StatusTag s={so.status} />}</h1>
       <div class="two-col">
         <div class="panel">
           <h2>Items</h2>
@@ -1190,7 +1200,7 @@ app.get("/seller/orders/:id", async (c) => {
             <div class="line"><div class="line-main"><span>{it.title}</span>{it.options && <span class="chosen">{it.options}</span>}{it.sku && <span class="chosen">SKU: {it.sku}</span>}<span class="muted">{it.quantity} × {gbp(it.unit_pence)}</span></div><b>{gbp(it.unit_pence * it.quantity)}</b></div>
           ))}
           <p class="muted">
-            {so.collection ? "Collection in person, no postage" : <>Postage {gbp(so.postage_pence)}</>}{so.discount_pence > 0 && <> · Discount {so.discount_code} −{gbp(so.discount_pence)}</>}
+            {so.collection ? "Collection in person, no postage" : <>{so.express ? "Express postage" : "Postage"} {gbp(so.postage_pence)}</>}{so.discount_pence > 0 && <> · Discount {so.discount_code} −{gbp(so.discount_pence)}</>}
           </p>
           <p><b>Total paid by buyer: {gbp(so.total_pence)}</b></p>
         </div>
@@ -1212,6 +1222,7 @@ app.get("/seller/orders/:id", async (c) => {
         ) : (
         <div class="panel">
           <h2>Post to</h2>
+          {!!so.express && <div class="collect-note"><b>Send this by express postage</b><span>The buyer chose express and paid {gbp(so.postage_pence)} for it.</span></div>}
           <address>
             {so.ship_name}<br />{so.ship_line1}<br />{so.ship_line2 && <>{so.ship_line2}<br /></>}{so.ship_city}<br />{so.ship_postcode}
           </address>

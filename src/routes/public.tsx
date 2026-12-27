@@ -327,6 +327,7 @@ app.get("/item/:id", async (c) => {
           </div>
           <p class="muted">
             {l.postage_pence ? `+ ${gbp(l.postage_pence)} UK postage` : "Free UK postage"}
+            {l.express_postage_pence !== null && `, or ${l.express_postage_pence ? gbp(l.express_postage_pence) : "free"} express`}
             {l.postage_extra_pence > 0 && `, then ${gbp(l.postage_extra_pence)} for each extra item`}
             {shop.dispatch_days && <><br />Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</>}
             {!!shop.collection_enabled && <><br />Or collect in person, with no postage to pay</>}
@@ -524,7 +525,7 @@ app.get("/shop/:slug", async (c) => {
         {shop.dispatch_days && <p><b>Usually posted within {shop.dispatch_days === 1 ? "1 working day" : `${shop.dispatch_days} working days`}</b> of your order.</p>}
         {shop.delivery_info && <div class="prose">{shop.delivery_info.split(/\n{2,}/).map((p) => <p>{p}</p>)}</div>}
         {!!shop.collection_enabled && <p><b>Collection in person is available</b>, with no postage to pay. {shop.collection_info} Choose collection in your basket, then message the maker to arrange a time.</p>}
-        <p class="muted">Postage to UK addresses is shown on each item. If you buy several items from this shop they are sent together: you pay full postage on one item, and only the “each extra item” rate, if there is one, on the rest.</p>
+        <p class="muted">Postage to UK addresses is shown on each item. If you buy several items from this shop they are sent together: you pay full postage on one item, and only the “each extra item” rate, if there is one, on the rest. Where express postage is offered, you can choose it in your basket.</p>
       </section>
       {reviews.results.length > 0 && (
         <section>
@@ -613,7 +614,7 @@ const HELP: Record<string, { title: string; body: any }> = {
     body: (
       <>
         <h2>Delivery</h2>
-        <p>Items are posted by the maker to UK addresses. Postage is shown on each item. If you buy several items from one shop they are sent together: you pay the highest single postage charge once, plus that shop's “each extra item” rate, if it has one, for every other item.</p>
+        <p>Items are posted by the maker to UK addresses. Postage is shown on each item. If you buy several items from one shop they are sent together: you pay the highest single postage charge once, plus that shop's “each extra item” rate, if it has one, for every other item. If all the items from a shop offer express postage, you can choose it in your basket.</p>
         <h2>Returns</h2>
         <p>Under UK consumer law you can usually cancel an online order within 14 days of receiving it, except for personalised or perishable goods. Message the maker from your order page to arrange a return.</p>
         <p class="muted">Placeholder text: have this reviewed before launch.</p>

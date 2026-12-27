@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Env, Vars } from "../lib/util";
 import { SHOP_LIVE_SQL, demoMode, gbp, int, orderNo, setFlash, str, stripeReady } from "../lib/util";
 import { ensureCart, requireUser } from "../lib/auth";
-import { loadCart, markOrderPaid, transferToSellers, type Cart } from "../lib/orders";
+import { loadCart, markOrderPaid, transferToSellers, type Cart, type CartGroup } from "../lib/orders";
 import { stripe, StripeError } from "../lib/stripe";
 import { MAX_OPTION_TEXT, parseOptions } from "../lib/options";
 import { Field, Img, page } from "../views/layout";
@@ -95,17 +95,48 @@ app.post("/basket/discount", async (c) => {
   return c.redirect("/basket");
 });
 
-app.post("/basket/collection", async (c) => {
+/** How a shop's items reach the buyer: standard post, express post or collection in person. */
+app.post("/basket/delivery", async (c) => {
   const f = await c.req.parseBody();
   const cartId = c.get("cartId");
   const shopId = int(f.shop_id);
   if (cartId && Number.isFinite(shopId)) {
-    const offers = await c.env.DB.prepare("SELECT 1 AS x FROM shops WHERE id = ? AND collection_enabled = 1").bind(shopId).first();
-    if (f.collect === "1" && offers) await c.env.DB.prepare("INSERT OR IGNORE INTO cart_collect (cart_id, shop_id) VALUES (?, ?)").bind(cartId, shopId).run();
-    else await c.env.DB.prepare("DELETE FROM cart_collect WHERE cart_id = ? AND shop_id = ?").bind(cartId, shopId).run();
+    const db = c.env.DB;
+    const batch = [
+      db.prepare("DELETE FROM cart_collect WHERE cart_id = ? AND shop_id = ?").bind(cartId, shopId),
+      db.prepare("DELETE FROM cart_express WHERE cart_id = ? AND shop_id = ?").bind(cartId, shopId),
+    ];
+    // Nothing is saved for a shop that does not exist or does not collect; loadCart checks that express is really on offer.
+    if (f.delivery === "collect") batch.push(db.prepare("INSERT INTO cart_collect (cart_id, shop_id) SELECT ?, id FROM shops WHERE id = ? AND collection_enabled = 1").bind(cartId, shopId));
+    if (f.delivery === "express") batch.push(db.prepare("INSERT INTO cart_express (cart_id, shop_id) SELECT ?, id FROM shops WHERE id = ?").bind(cartId, shopId));
+    await db.batch(batch);
   }
   return c.redirect("/basket");
 });
+
+const priceOrFree = (pence: number) => (pence ? gbp(pence) : "Free");
+
+/** Shown when a shop's items can reach the buyer in more than one way. */
+const DeliveryChoice = ({ g }: { g: CartGroup }) => {
+  const standardOnly = g.express_pence === null && g.lines.some((l) => l.express_postage_pence !== null) ? g.lines.filter((l) => l.express_postage_pence === null).map((l) => l.title) : [];
+  if (!g.collection_available && g.express_pence === null && !standardOnly.length) return null;
+  const way = g.collect ? "collect" : g.express ? "express" : "standard";
+  const Choice = ({ value, label }: { value: string; label: string }) => (
+    <label class="check"><input type="radio" name="delivery" value={value} checked={way === value} onchange="this.form.submit()" /> {label}</label>
+  );
+  return (
+    <form method="post" action="/basket/delivery" class="collect-choice">
+      <input type="hidden" name="shop_id" value={g.shop_id} />
+      <b>How would you like to get these?</b>
+      <Choice value="standard" label={`Standard postage: ${priceOrFree(g.standard_pence)}`} />
+      {g.express_pence !== null && <Choice value="express" label={`Express postage: ${priceOrFree(g.express_pence)}`} />}
+      {g.collection_available && <Choice value="collect" label="Collect in person (no postage)" />}
+      {g.collection_available && <small class="muted">{g.collection_info}</small>}
+      {standardOnly.length > 0 && <small class="muted">Express postage is not available for this parcel, because {standardOnly.join(" and ")} can only be sent by standard post.</small>}
+      <noscript><button class="btn small ghost">Update</button></noscript>
+    </form>
+  );
+};
 
 const Summary = ({ cart }: { cart: Cart }) => (
   <aside class="summary">
@@ -115,7 +146,7 @@ const Summary = ({ cart }: { cart: Cart }) => (
         <b>{g.shop_name}</b>
         <div><span>Items</span><span>{gbp(g.items_pence)}</span></div>
         {g.discount_pence > 0 && <div><span>Discount ({g.discount_code})</span><span>−{gbp(g.discount_pence)}</span></div>}
-        {g.collect ? <div><span>Collection in person</span><span>Free</span></div> : <div><span>Postage</span><span>{g.postage_pence ? gbp(g.postage_pence) : "Free"}</span></div>}
+        {g.collect ? <div><span>Collection in person</span><span>Free</span></div> : <div><span>{g.express ? "Express postage" : "Postage"}</span><span>{priceOrFree(g.postage_pence)}</span></div>}
       </div>
     ))}
     <div class="sum-total"><span>Total</span><span>{gbp(cart.total_pence)}</span></div>
@@ -168,16 +199,7 @@ app.get("/basket", async (c) => {
                 {g.discount_code && <span class="tag good">{g.discount_code} applied</span>}
                 {g.discount_note && <span class="tag bad">{g.discount_note}</span>}
               </form>
-              {g.collection_available && (
-                <form method="post" action="/basket/collection" class="collect-choice">
-                  <input type="hidden" name="shop_id" value={g.shop_id} />
-                  <b>How would you like to get these?</b>
-                  <label class="check"><input type="radio" name="collect" value="0" checked={!g.collect} onchange="this.form.submit()" /> Post them to me</label>
-                  <label class="check"><input type="radio" name="collect" value="1" checked={g.collect} onchange="this.form.submit()" /> Collect in person (no postage)</label>
-                  <small class="muted">{g.collection_info}</small>
-                  <noscript><button class="btn small ghost">Update</button></noscript>
-                </form>
-              )}
+              <DeliveryChoice g={g} />
             </div>
           ))}
         </div>
@@ -267,8 +289,8 @@ app.post("/checkout", requireUser, async (c) => {
   const orderId = order.meta.last_row_id as number;
   for (const g of cart.groups) {
     const so = await db
-      .prepare("INSERT INTO shop_orders (order_id, shop_id, items_pence, discount_pence, discount_code, postage_pence, total_pence, collection) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(orderId, g.shop_id, g.items_pence, g.discount_pence, g.discount_code, g.postage_pence, g.total_pence, g.collect ? 1 : 0)
+      .prepare("INSERT INTO shop_orders (order_id, shop_id, items_pence, discount_pence, discount_code, postage_pence, total_pence, collection, express) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(orderId, g.shop_id, g.items_pence, g.discount_pence, g.discount_code, g.postage_pence, g.total_pence, g.collect ? 1 : 0, g.express ? 1 : 0)
       .run();
     await db.batch(
       g.lines.map((l) =>
@@ -304,7 +326,7 @@ app.post("/checkout", requireUser, async (c) => {
               price_data: {
                 currency: "gbp",
                 unit_amount: g.total_pence,
-                product_data: { name: `${g.shop_name}: ${g.lines.map((l) => `${l.quantity} × ${l.title}`).join(", ").slice(0, 200)}`, description: g.collect ? "Collection in person" : "Includes postage" },
+                product_data: { name: `${g.shop_name}: ${g.lines.map((l) => `${l.quantity} × ${l.title}`).join(", ").slice(0, 200)}`, description: g.collect ? "Collection in person" : g.express ? "Includes express postage" : "Includes postage" },
               },
             },
           ])

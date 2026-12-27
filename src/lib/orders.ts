@@ -21,6 +21,8 @@ export type CartLine = {
   postage_pence: number;
   /** Postage for this item when it is not the first item in the parcel. */
   postage_extra_pence: number;
+  /** Express postage, or null when the listing does not offer it. */
+  express_postage_pence: number | null;
   image_key: string | null;
 };
 
@@ -40,6 +42,11 @@ export type CartGroup = {
   collection_info: string;
   /** The buyer has chosen to collect this shop's items, so there is no postage. */
   collect: boolean;
+  /** What each kind of postage would cost for this parcel. Express is null unless every item offers it. */
+  standard_pence: number;
+  express_pence: number | null;
+  /** The buyer has chosen express postage. */
+  express: boolean;
 };
 
 export type Cart = { groups: CartGroup[]; total_pence: number; count: number; /** Nothing in the basket is being posted. */ all_collect: boolean };
@@ -50,13 +57,14 @@ export type Cart = { groups: CartGroup[]; total_pence: number; count: number; /*
  * Postage: sellers post one parcel per order. The item with the highest postage is charged in full;
  * every other item in that shop's parcel (including further copies of the same item) is charged its
  * "each extra item" postage, which is nothing unless the seller has set one.
+ * Express works the same way from the express prices. It is one parcel, so it needs every item to offer express.
  */
 export async function loadCart(db: D1Database, cartId: string | null): Promise<Cart> {
   if (!cartId) return { groups: [], total_pence: 0, count: 0, all_collect: false };
   const { results } = await db
     .prepare(
       `SELECT ci.id AS item_id, ci.listing_id, ci.variation_id, ci.choices, ci.quantity, l.title, l.variation_label,
-              COALESCE(v.stock, l.stock) AS stock, l.price_pence, l.sale_price_pence, v.price_pence AS v_price, v.name AS v_name, COALESCE(NULLIF(v.sku, ''), l.sku) AS sku, l.postage_pence, l.postage_extra_pence,
+              COALESCE(v.stock, l.stock) AS stock, l.price_pence, l.sale_price_pence, v.price_pence AS v_price, v.name AS v_name, COALESCE(NULLIF(v.sku, ''), l.sku) AS sku, l.postage_pence, l.postage_extra_pence, l.express_postage_pence,
               s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug, s.collection_enabled, s.collection_info,
               (SELECT r2_key FROM listing_images i WHERE i.listing_id = l.id ORDER BY position, id LIMIT 1) AS image_key
        FROM cart_items ci JOIN listings l ON l.id = ci.listing_id JOIN shops s ON s.id = l.shop_id
@@ -79,6 +87,8 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
   const codeByShop = new Map<number, any>(codes.results.map((r) => [r.shop_id, r]));
   const collecting = new Set((await db.prepare("SELECT shop_id FROM cart_collect WHERE cart_id = ?").bind(cartId).all<{ shop_id: number }>()).results.map((r) => r.shop_id));
 
+  const wantsExpress = new Set((await db.prepare("SELECT shop_id FROM cart_express WHERE cart_id = ?").bind(cartId).all<{ shop_id: number }>()).results.map((r) => r.shop_id));
+
   const groups = new Map<number, CartGroup>();
   for (const r of results) {
     const quantity = Math.min(r.quantity, r.stock);
@@ -86,10 +96,10 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
     const options: [string, string][] = [...(r.v_name ? [[r.variation_label || "Option", r.v_name] as [string, string]] : []), ...parseChoices(r.choices)];
     let g = groups.get(r.shop_id);
     if (!g) {
-      g = { shop_id: r.shop_id, shop_name: r.shop_name, shop_slug: r.shop_slug, lines: [], items_pence: 0, postage_pence: 0, discount_pence: 0, discount_code: null, discount_note: null, total_pence: 0, collection_available: !!r.collection_enabled, collection_info: r.collection_info ?? "", collect: !!r.collection_enabled && collecting.has(r.shop_id) };
+      g = { shop_id: r.shop_id, shop_name: r.shop_name, shop_slug: r.shop_slug, lines: [], items_pence: 0, postage_pence: 0, discount_pence: 0, discount_code: null, discount_note: null, total_pence: 0, collection_available: !!r.collection_enabled, collection_info: r.collection_info ?? "", collect: !!r.collection_enabled && collecting.has(r.shop_id), standard_pence: 0, express_pence: null, express: false };
       groups.set(r.shop_id, g);
     }
-    g.lines.push({ item_id: r.item_id, variation_id: r.variation_id, options, options_text: optionsText(options), sku: r.sku ?? "", listing_id: r.listing_id, title: r.title, quantity, stock: r.stock, unit_pence: unit, line_pence: unit * quantity, postage_pence: r.postage_pence, postage_extra_pence: r.postage_extra_pence ?? 0, image_key: r.image_key });
+    g.lines.push({ item_id: r.item_id, variation_id: r.variation_id, options, options_text: optionsText(options), sku: r.sku ?? "", listing_id: r.listing_id, title: r.title, quantity, stock: r.stock, unit_pence: unit, line_pence: unit * quantity, postage_pence: r.postage_pence, postage_extra_pence: r.postage_extra_pence ?? 0, express_postage_pence: r.express_postage_pence ?? null, image_key: r.image_key });
     g.items_pence += unit * quantity;
   }
 
@@ -97,7 +107,10 @@ export async function loadCart(db: D1Database, cartId: string | null): Promise<C
   let total = 0;
   let count = 0;
   for (const g of groups.values()) {
-    g.postage_pence = g.collect ? 0 : parcelPostage(g.lines);
+    g.standard_pence = parcelPostage(g.lines);
+    g.express_pence = g.lines.every((l) => l.express_postage_pence !== null) ? parcelPostage(g.lines.map((l) => ({ ...l, postage_pence: l.express_postage_pence! }))) : null;
+    g.express = !g.collect && g.express_pence !== null && wantsExpress.has(g.shop_id);
+    g.postage_pence = g.collect ? 0 : g.express ? g.express_pence! : g.standard_pence;
     const d = codeByShop.get(g.shop_id);
     if (d) {
       if (!d.code || !d.active) g.discount_note = "That code is not valid for this shop.";
@@ -154,6 +167,7 @@ export async function markOrderPaid(env: Env, orderId: number, paymentRef: strin
     batch.push(db.prepare("DELETE FROM cart_items WHERE cart_id = ?").bind(order.cart_id));
     batch.push(db.prepare("DELETE FROM cart_discounts WHERE cart_id = ?").bind(order.cart_id));
     batch.push(db.prepare("DELETE FROM cart_collect WHERE cart_id = ?").bind(order.cart_id));
+    batch.push(db.prepare("DELETE FROM cart_express WHERE cart_id = ?").bind(order.cart_id));
   }
   await db.batch(batch);
   return true;

@@ -76,7 +76,7 @@ app.get("/account/orders/:id", async (c) => {
   const order = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND buyer_id = ?").bind(id, user.id).first<any>();
   if (!order) return c.notFound();
   const { results: items } = await c.env.DB.prepare(
-    `SELECT oi.id, oi.title, oi.options, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at, so.collection, s.collection_info,
+    `SELECT oi.id, oi.title, oi.options, oi.unit_pence, oi.quantity, oi.listing_id, so.id AS so_id, so.status AS so_status, so.tracking, so.dispatched_at, so.collection, so.express, s.collection_info,
             so.postage_pence, so.discount_pence, so.total_pence AS so_total, s.id AS shop_id, s.name AS shop_name, s.slug AS shop_slug,
             r.rating AS my_rating, r.body AS my_review,
             (SELECT k.id FROM cases k WHERE k.shop_order_id = so.id AND k.status != 'closed') AS case_id
@@ -147,7 +147,7 @@ app.get("/account/orders/:id", async (c) => {
             </div>
           ))}
           <p class="muted">
-            Postage {g[0].postage_pence ? gbp(g[0].postage_pence) : "free"}
+            {g[0].express ? "Express postage" : "Postage"} {g[0].postage_pence ? gbp(g[0].postage_pence) : "free"}
             {g[0].discount_pence > 0 && <> · Discount −{gbp(g[0].discount_pence)}</>} · Shop total {gbp(g[0].so_total)}
           </p>
           {!isDeletedSlug(g[0].shop_slug) && <><a class="btn ghost small" href={`/messages/new?shop=${g[0].shop_id}`}>Message {g[0].shop_name}</a>{" "}</>}
