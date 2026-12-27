@@ -289,18 +289,30 @@ app.get("/item/:id", async (c) => {
       {!visible && <div class="flash err">Preview only: buyers cannot see this item yet ({l.status === "draft" ? "it is a draft" : "your shop is not live"}).</div>}
       <div class="item">
         <div class="gallery">
-          <Img k={images.results[0]?.r2_key ?? null} alt={l.title} cls="main-img" />
-          {images.results.length > 1 && (
+          {/* Tapping a small picture shows it in the main space (app.js). The video, if there is one, comes last. */}
+          {images.results.length > 0 ? (
+            <a class="main-photo" href={`/img/${images.results[0].r2_key}`} target="_blank" rel="noopener" title="Open full size">
+              <Img k={images.results[0].r2_key} alt={l.title} cls="main-img" />
+            </a>
+          ) : (
+            !l.video_key && <Img k={null} alt={l.title} cls="main-img" />
+          )}
+          {l.video_key && (
+            <video class="item-video" src={`/img/${l.video_key}`} controls preload={images.results.length ? "none" : "metadata"} playsinline hidden={images.results.length > 0} aria-label={`Video of ${l.title}`}></video>
+          )}
+          {images.results.length > 0 && images.results.length + (l.video_key ? 1 : 0) > 1 && (
             <div class="thumbs">
-              {images.results.map((im) => (
-                <a href={`/img/${im.r2_key}`} target="_blank" rel="noopener">
+              {images.results.map((im, i) => (
+                <a href={`/img/${im.r2_key}`} target="_blank" rel="noopener" data-show="photo" aria-label={`Photo ${i + 1}`} aria-current={i === 0 ? "true" : undefined}>
                   <img src={`/img/${im.r2_key}`} alt="" loading="lazy" />
                 </a>
               ))}
+              {l.video_key && (
+                <a class="video-thumb" href={`/img/${l.video_key}`} target="_blank" rel="noopener" data-show="video" aria-label="Play video">
+                  <video src={`/img/${l.video_key}#t=0.1`} preload="metadata" muted playsinline tabindex={-1} aria-hidden="true"></video>
+                </a>
+              )}
             </div>
-          )}
-          {l.video_key && (
-            <video class="item-video" src={`/img/${l.video_key}`} controls preload="metadata" playsinline aria-label={`Video of ${l.title}`}></video>
           )}
         </div>
         <div class="item-info">

@@ -244,6 +244,7 @@ check("seller can add a video to a listing", r.text.includes("Listing saved") &&
 r = await guest.get("/item/" + listingId);
 const videoKey = videoKeyOf(r.text);
 check("item page shows the video", !!videoKey && videoKey.endsWith(".mp4"));
+check("the video is the last item in the photo strip", (r.text.match(/<div class="thumbs">[\s\S]*?<\/div>/)?.[0].match(/data-show="\w+"/g) ?? []).join() === 'data-show="photo",data-show="video"');
 let vres = await fetch(BASE + "/img/" + videoKey);
 check("video is served as video", vres.status === 200 && vres.headers.get("content-type") === "video/mp4" && vres.headers.get("accept-ranges") === "bytes" && (await vres.arrayBuffer()).byteLength === 300);
 vres = await fetch(BASE + "/img/" + videoKey, { headers: { Range: "bytes=0-9" } });
@@ -877,6 +878,8 @@ check("repeated requests are limited to 3 an hour", readdirSync(join(mail, "..")
   check("the maker can apply again", r.path === "/sell/status" && r.text.includes("being reviewed") && (await admin.get("/admin")).text.includes(`${name} again`));
   r = await admin.post(`/admin/shops/${id}/delete`, { confirm: "yes" });
   check("an unfinished problem also stops deletion", r.text.includes("1 return, dispute or refund is not finished"));
+  await admin.post(`/admin/cases/${problem}/close`, { decision: "none", body: "Closed at the end of the test." }); // so the next run starts clean
+  check("closing the problem allows deletion again", (await admin.post(`/admin/shops/${id}/delete`, { confirm: "yes" })).text.includes("again has been deleted."));
 }
 
 r = await guest.post("/webhooks/stripe");

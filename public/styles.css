@@ -284,7 +284,13 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .steps code, .muted code { font-size: .85em; background: #f2edf7; padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 
 /* ---------- Listing video ---------- */
-.item-video { width: 100%; margin-top: 12px; border-radius: var(--radius); background: #000; max-height: 520px; display: block; }
+.item-video { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: var(--radius); background: #000; display: block; }
+.item-video[hidden], .main-photo[hidden] { display: none; }
+.main-photo { display: block; cursor: zoom-in; }
+.gallery .thumbs a { position: relative; border-radius: 10px; border: 2px solid transparent; }
+.gallery .thumbs a[aria-current] { border-color: var(--green); }
+.video-thumb video { width: 76px; height: 76px; object-fit: cover; border-radius: 8px; background: #000; display: block; pointer-events: none; }
+.video-thumb::after { content: ""; position: absolute; inset: 0; margin: auto; width: 32px; height: 32px; border-radius: 50%; background: rgba(0, 0, 0, .6) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M12 9l11 7-11 7z' fill='%23fff'/%3E%3C/svg%3E"); pointer-events: none; }
 .video-edit { width: 100%; max-width: 360px; border-radius: 8px; background: #000; display: block; margin-bottom: 6px; }
 
 /* ---------- Events and stall bookings ---------- */

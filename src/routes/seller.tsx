@@ -538,7 +538,7 @@ async function ListingForm(c: Ctx, l: any | null, images: { id: number; r2_key: 
         <label class="field">
           <span>{l?.video_key ? "Replace video" : "Add a video (optional)"}</span>
           <input type="file" name="video" accept="video/mp4,video/webm,video/quicktime" />
-          <small>One short video per listing, for example the item being made or turned in the hand. MP4 works best; WebM and MOV are accepted. 50 MB at most.</small>
+          <small>One short video per listing, for example the item being made or turned in the hand. It is shown last, after your photos. MP4 works best; WebM and MOV are accepted. 50 MB at most.</small>
         </label>
         <label class="field">
           <span>Status</span>

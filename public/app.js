@@ -31,3 +31,25 @@ document.addEventListener("click", (e) => {
     e.target.closest("dialog").close();
   }
 });
+
+// Item page: tapping a small picture shows it in the main space, and the last one plays the video there.
+document.addEventListener("click", (e) => {
+  const thumb = e.target instanceof Element && e.target.closest("[data-show]");
+  if (!thumb || e.ctrlKey || e.metaKey || e.shiftKey) return; // still opens in a new tab if asked to
+  e.preventDefault();
+  const gallery = thumb.closest(".gallery");
+  const photo = gallery.querySelector(".main-photo");
+  const video = gallery.querySelector(".item-video");
+  const showVideo = thumb.dataset.show === "video";
+  if (!showVideo) {
+    photo.href = thumb.href;
+    photo.querySelector("img").src = thumb.href;
+  }
+  photo.hidden = showVideo;
+  if (video) {
+    video.hidden = !showVideo;
+    if (showVideo) video.play().catch(() => {}); // the controls are there if it cannot start by itself
+    else video.pause();
+  }
+  gallery.querySelectorAll("[data-show]").forEach((t) => (t === thumb ? t.setAttribute("aria-current", "true") : t.removeAttribute("aria-current")));
+});
