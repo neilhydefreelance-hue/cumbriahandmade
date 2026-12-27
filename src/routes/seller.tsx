@@ -30,10 +30,10 @@ app.get("/sell", (c) => {
         <li>Buyers pay by card; the money is paid out to your bank account.</li>
         <li>Every shop is approved by us, so buyers know it is genuinely local and handmade.</li>
       </ul>
-      <p>
-        <a class="btn" href={c.get("user") ? "/sell/apply" : "/register?next=/sell/apply"}>Apply to open a shop</a>{" "}
+      <div class="actions">
+        <a class="btn" href={c.get("user") ? "/sell/apply" : "/register?next=/sell/apply"}>Apply to open a shop</a>
         {!c.get("user") && <a class="btn ghost" href="/login?next=/sell/apply">I already have an account</a>}
-      </p>
+      </div>
     </div>
   );
 });
