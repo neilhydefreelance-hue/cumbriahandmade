@@ -4,6 +4,7 @@ import { parseOptions } from "../lib/options";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, setFlash, shopIsLive, str } from "../lib/util";
 import { CARD_SELECT, CATEGORIES_NAV, Card, Grid, Img, Price, Review, ShopMark, Stars, page, type CardListing } from "../views/layout";
 import { shopTheme } from "../lib/design";
+import { shopDeleted } from "../lib/shops";
 import { PLANS } from "../lib/plans";
 import { appearanceDates, upcomingAppearances } from "./appearances";
 import { cleanTags, listTags, shopSocials } from "../lib/social";
@@ -430,7 +431,7 @@ app.get("/shops", async (c) => {
 app.get("/shop/:slug", async (c) => {
   const shop = await c.env.DB.prepare("SELECT * FROM shops WHERE slug = ?").bind(c.req.param("slug")).first<Shop>();
   const isOwner = shop && c.get("shop")?.id === shop.id;
-  if (!shop || (!shopIsLive(shop) && !isOwner && c.get("user")?.role !== "admin")) return c.notFound();
+  if (!shop || shopDeleted(shop) || (!shopIsLive(shop) && !isOwner && c.get("user")?.role !== "admin")) return c.notFound();
   const [items, rating, reviews] = await Promise.all([
     c.env.DB.prepare(`SELECT ${CARD_SELECT} FROM listings l JOIN shops s ON s.id = l.shop_id WHERE l.status = 'active' AND l.shop_id = ? ORDER BY l.id DESC LIMIT 60`).bind(shop.id).all<CardListing>(),
     c.env.DB.prepare("SELECT AVG(rating) AS avg, COUNT(*) AS n FROM reviews WHERE shop_id = ?").bind(shop.id).first<{ avg: number | null; n: number }>(),

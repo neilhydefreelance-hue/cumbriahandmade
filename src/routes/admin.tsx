@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import type { Child } from "hono/jsx";
 import type { Ctx, Env, Vars } from "../lib/util";
+import type { Shop } from "../lib/util";
 import { fmtDate, gbp, int, orderNo, setFlash, str } from "../lib/util";
 import { requireAdmin } from "../lib/auth";
 import { StatusTag, page } from "../views/layout";
 import { sendMail } from "../lib/mail";
+import { SHOP_NOT_DELETED_SQL, deleteShop, deletionBlockers, shopDeleted } from "../lib/shops";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 app.use("/admin/*", requireAdmin);
@@ -34,9 +36,35 @@ export const adminShell = (c: Ctx, title: string, active: string, body: Child) =
 
 const shell = adminShell;
 
+/** Opens the "Are you sure?" pop-up (see app.js), which is the only thing that sends the delete. */
+const DeleteButton = ({ s }: { s: any }) => (
+  <button type="button" class="btn small danger" data-delete-shop={s.id} data-name={s.name} data-listings={s.listing_count} aria-haspopup="dialog" aria-label={`Delete ${s.name}`}>Delete</button>
+);
+
+const DeleteDialog = () => (
+  <dialog class="confirm" id="delete-shop" aria-labelledby="delete-shop-title">
+    <form method="post">
+      <h2 id="delete-shop-title">Are you sure?</h2>
+      <p>You are about to delete <b data-shop-name></b><span data-shop-listings></span>.</p>
+      <ul>
+        <li>Its page, listings, photos and discount codes are removed for good.</li>
+        <li>The maker's membership is cancelled. They keep their account and can apply again.</li>
+        <li>Past orders are kept, so buyers and your records are not affected.</li>
+      </ul>
+      <p><b>This cannot be undone.</b> To hide a shop for a while, use Suspend instead.</p>
+      <input type="hidden" name="confirm" value="yes" />
+      <div class="actions">
+        <button type="button" class="btn ghost" data-close-dialog autofocus>Cancel</button>
+        <button class="btn danger">Yes, delete shop</button>
+      </div>
+    </form>
+  </dialog>
+);
+
 app.get("/admin", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT s.*, u.name AS owner_name, u.email AS owner_email FROM shops s JOIN users u ON u.id = s.user_id
+    `SELECT s.*, u.name AS owner_name, u.email AS owner_email, (SELECT COUNT(*) FROM listings l WHERE l.shop_id = s.id AND l.status != 'removed') AS listing_count
+     FROM shops s JOIN users u ON u.id = s.user_id WHERE ${SHOP_NOT_DELETED_SQL}
      ORDER BY (s.status = 'pending') DESC, s.id DESC LIMIT 200`
   ).all<any>();
   const pending = results.filter((s) => s.status === "pending");
@@ -59,6 +87,7 @@ app.get("/admin", async (c) => {
             <div class="actions">
               <button class="btn" name="status" value="approved">Approve</button>
               <button class="btn ghost" name="status" value="rejected">Reject</button>
+              <DeleteButton s={s} />
             </div>
           </form>
         </div>
@@ -77,17 +106,47 @@ app.get("/admin", async (c) => {
               <button class="btn small ghost" name="status" value="approved">{s.status === "suspended" ? "Reinstate" : "Approve"}</button>
             )}
           </form>
+          <DeleteButton s={s} />
         </div>
       ))}
+      <DeleteDialog />
     </>
   );
+});
+
+app.post("/admin/shops/:id/delete", async (c) => {
+  const shop = await c.env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(int(c.req.param("id"))).first<Shop>();
+  if (!shop || shopDeleted(shop)) return c.notFound();
+  // Only the pop-up's own button sends this.
+  if ((await c.req.parseBody()).confirm !== "yes") return c.redirect("/admin");
+  const blockers = await deletionBlockers(c.env.DB, shop.id);
+  if (blockers.length) {
+    setFlash(c, "err", `${shop.name} has not been deleted: ${blockers.join("; ")}. Suspend the shop to stop new orders, sort these out, then delete it.`);
+    return c.redirect("/admin");
+  }
+  let files: string[];
+  try {
+    files = await deleteShop(c.env, shop);
+  } catch (e) {
+    console.error("shop deletion failed", shop.id, e);
+    setFlash(c, "err", `${shop.name} could not be deleted. Please try again.`);
+    return c.redirect("/admin");
+  }
+  // The shop has already gone, so tidying up its photos can finish after the page loads. R2 deletes up to 1,000 at a time.
+  c.executionCtx.waitUntil(
+    (async () => {
+      for (let i = 0; i < files.length; i += 1000) await c.env.IMAGES.delete(files.slice(i, i + 1000));
+    })().catch((e) => console.error("deleting shop photos failed", shop.id, e))
+  );
+  setFlash(c, "ok", `${shop.name} has been deleted.`);
+  return c.redirect("/admin");
 });
 
 app.post("/admin/shops/:id", async (c) => {
   const f = await c.req.parseBody();
   const status = str(f.status, 20);
   if (!["approved", "rejected", "suspended"].includes(status)) return c.notFound();
-  await c.env.DB.prepare("UPDATE shops SET status = ?, admin_note = ? WHERE id = ?").bind(status, str(f.note, 300), int(c.req.param("id"))).run();
+  await c.env.DB.prepare("UPDATE shops SET status = ?, admin_note = ? WHERE id = ? AND slug NOT LIKE '~%'").bind(status, str(f.note, 300), int(c.req.param("id"))).run();
   setFlash(c, "ok", `Shop ${status}.`);
   return c.redirect("/admin");
 });
@@ -212,7 +271,7 @@ app.get("/admin/orders", async (c) => {
 
 app.get("/admin/users", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.email, u.role, u.created_at, s.name AS shop_name FROM users u LEFT JOIN shops s ON s.user_id = u.id ORDER BY u.id DESC LIMIT 300`
+    `SELECT u.id, u.name, u.email, u.role, u.created_at, s.name AS shop_name FROM users u LEFT JOIN shops s ON s.user_id = u.id AND ${SHOP_NOT_DELETED_SQL} ORDER BY u.id DESC LIMIT 300`
   ).all<any>();
   return shell(
     c,

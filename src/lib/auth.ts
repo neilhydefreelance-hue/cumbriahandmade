@@ -2,6 +2,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { MiddlewareHandler } from "hono";
 import type { Ctx, Env, Shop, User, Vars } from "./util";
 import { setFlash, takeFlash } from "./util";
+import { shopDeleted } from "./shops";
 
 const ITERATIONS = 100_000; // Workers' WebCrypto PBKDF2 ceiling
 const SESSION_DAYS = 30;
@@ -80,6 +81,7 @@ export const loadContext: MiddlewareHandler<{ Bindings: Env; Variables: Vars }> 
       .bind(await sha256Hex(token), new Date().toISOString())
       .first<User>();
     if (user) shop = await c.env.DB.prepare("SELECT * FROM shops WHERE user_id = ?").bind(user.id).first<Shop>();
+    if (shop && shopDeleted(shop)) shop = null;
   }
   const cartId = getCookie(c, "cart") ?? null;
   let cartCount = 0;

@@ -72,7 +72,12 @@ app.post("/sell/apply", requireUser, async (c) => {
   if (f.agree !== "1") return fail("Please confirm that you make your items yourself in Cumbria.");
   let slug = slugify(v.name);
   for (let i = 2; await c.env.DB.prepare("SELECT 1 AS x FROM shops WHERE slug = ?").bind(slug).first(); i++) slug = `${slugify(v.name)}-${i}`;
-  await c.env.DB.prepare("INSERT INTO shops (user_id, name, slug, tagline, location, application) VALUES (?, ?, ?, ?, ?, ?)")
+  // Someone whose earlier shop was deleted still has its row (past orders point to it), so the new application takes it over.
+  await c.env.DB.prepare(
+    `INSERT INTO shops (user_id, name, slug, tagline, location, application) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, slug = excluded.slug, tagline = excluded.tagline, location = excluded.location,
+       application = excluded.application, status = 'pending', created_at = datetime('now') WHERE shops.slug LIKE '~%'`
+  )
     .bind(c.get("user")!.id, v.name, slug, v.tagline, v.location, v.application)
     .run();
   return c.redirect("/sell/status");

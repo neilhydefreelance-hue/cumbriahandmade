@@ -4,6 +4,7 @@ import type { Ctx, Env, Vars } from "../lib/util";
 import { SHOP_LIVE_SQL, fmtDate, gbp, int, orderNo, setFlash, str } from "../lib/util";
 import { hashPassword, requireUser, verifyPassword } from "../lib/auth";
 import { unreadCount } from "../lib/orders";
+import { isDeletedSlug } from "../lib/shops";
 import { CARD_SELECT, Field, Grid, ShopMark, Stars, StatusTag, page, type CardListing } from "../views/layout";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -99,7 +100,7 @@ app.get("/account/orders/:id", async (c) => {
       {[...groups.values()].map((g) => (
         <div class="panel">
           <h2>
-            <a href={`/shop/${g[0].shop_slug}`}>{g[0].shop_name}</a> <StatusTag s={g[0].so_status} />
+            {isDeletedSlug(g[0].shop_slug) ? <>{g[0].shop_name} <small class="muted">(shop closed)</small></> : <a href={`/shop/${g[0].shop_slug}`}>{g[0].shop_name}</a>} <StatusTag s={g[0].so_status} />
           </h2>
           {g[0].collection ? (
             g[0].so_status === "dispatched" ? (
@@ -149,7 +150,7 @@ app.get("/account/orders/:id", async (c) => {
             Postage {g[0].postage_pence ? gbp(g[0].postage_pence) : "free"}
             {g[0].discount_pence > 0 && <> · Discount −{gbp(g[0].discount_pence)}</>} · Shop total {gbp(g[0].so_total)}
           </p>
-          <a class="btn ghost small" href={`/messages/new?shop=${g[0].shop_id}`}>Message {g[0].shop_name}</a>{" "}
+          {!isDeletedSlug(g[0].shop_slug) && <><a class="btn ghost small" href={`/messages/new?shop=${g[0].shop_id}`}>Message {g[0].shop_name}</a>{" "}</>}
           {g[0].case_id ? (
             <a class="btn ghost small" href={`/account/cases/${g[0].case_id}`}>View your return or problem</a>
           ) : (
@@ -341,7 +342,7 @@ app.get("/messages/:id", async (c) => {
     "/messages",
     <>
       <p><a href="/messages">← All messages</a></p>
-      <h1>{iAmBuyer ? <a href={`/shop/${cv.shop_slug}`}>{cv.shop_name}</a> : `${cv.buyer_name} (customer)`}</h1>
+      <h1>{iAmBuyer ? (isDeletedSlug(cv.shop_slug) ? cv.shop_name : <a href={`/shop/${cv.shop_slug}`}>{cv.shop_name}</a>) : `${cv.buyer_name} (customer)`}</h1>
       {cv.listing_title && <p class="muted">About: <a href={`/item/${cv.listing_id}`}>{cv.listing_title}</a></p>}
       <div class="thread">
         {results.length === 0 && <p class="empty">Say hello and ask your question.</p>}
@@ -352,10 +353,14 @@ app.get("/messages/:id", async (c) => {
           </div>
         ))}
       </div>
-      <form method="post" action={`/messages/${id}`} class="form">
-        <Field label="Your message" name="body" rows={3} required maxlength={2000} />
-        <button class="btn">Send</button>
-      </form>
+      {isDeletedSlug(cv.shop_slug) ? (
+        <p class="panel">This shop has closed, so you can no longer message the maker. For help with an order, open it under <a href="/account">Orders</a> or <a href="/help/about">contact us</a>.</p>
+      ) : (
+        <form method="post" action={`/messages/${id}`} class="form">
+          <Field label="Your message" name="body" rows={3} required maxlength={2000} />
+          <button class="btn">Send</button>
+        </form>
+      )}
     </>
   );
 });
@@ -366,7 +371,7 @@ app.post("/messages/:id", async (c) => {
   const cv = await loadConversation(c, id);
   if (!cv) return c.notFound();
   const body = str((await c.req.parseBody()).body, 2000);
-  if (body) {
+  if (body && !isDeletedSlug(cv.shop_slug)) {
     await c.env.DB.batch([
       c.env.DB.prepare("INSERT INTO messages (conversation_id, sender_id, body) VALUES (?, ?, ?)").bind(id, user.id, body),
       c.env.DB.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?").bind(id),

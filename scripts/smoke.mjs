@@ -815,6 +815,70 @@ await guest.post("/forgot-password", { email: buyerEmail });
 await sleep(1500);
 check("repeated requests are limited to 3 an hour", readdirSync(join(mail, "..")).length === resetCount);
 
+// ---------- Admin deletes a shop ----------
+{
+  const maker = new Client(), shopper = new Client();
+  const name = `Closing Crafts ${stamp}`, slug = `closing-crafts-${stamp}`, makerEmail = `closing-${stamp}@example.test`;
+  const apply = { name, tagline: "Cards from Penrith", location: "Penrith", application: "I make greetings cards at my kitchen table.", agree: "1" };
+  await maker.post("/register", { name: "Clara Closing", email: makerEmail, password: PASSWORD, next: "/sell" });
+  await shopper.post("/register", { name: "Sam Shopper", email: `shopper-${stamp}@example.test`, password: PASSWORD, next: "/" });
+  await maker.post("/sell/apply", apply);
+  const id = (await admin.get("/admin")).text.match(new RegExp(`data-delete-shop="(\\d+)" data-name="${name}"`))?.[1];
+  check("admin sees a delete button for each shop", !!id);
+  await admin.post(`/admin/shops/${id}`, { status: "approved", note: "" });
+  await maker.post("/seller/subscription/start");
+  await maker.post("/seller/payouts/connect");
+  const fd = form();
+  fd.set("title", `Fell pony card ${stamp}`);
+  r = await maker.post("/seller/listings", fd);
+  const item = r.path.match(/\/seller\/listings\/(\d+)/)?.[1];
+  const photo = r.text.match(/\/img\/(listings\/[^"]+)/)?.[1];
+  await shopper.post(`/favourites/shop/${id}`);
+  await shopper.post(`/basket/add`, { listing_id: item, quantity: "1" });
+  r = await shopper.post("/checkout", { ship_name: "Sam Shopper", ship_line1: "2 Lake Road", ship_line2: "", ship_city: "Kendal", ship_postcode: "LA9 4AB" });
+  const order = r.path.match(/\/checkout\/done\/(\d+)/)?.[1];
+  await shopper.get(`/messages/new?shop=${id}`).then((x) => shopper.post(x.path, { body: "When will it be sent?" }));
+  const conv = (await shopper.get("/messages")).text.match(/\/messages\/(\d+)/)?.[1];
+  check("shop to delete has an order and a message", !!item && !!photo && !!order && !!conv);
+
+  r = await maker.post(`/admin/shops/${id}/delete`, { confirm: "yes" });
+  check("a maker cannot delete a shop", (await guest.get(`/shop/${slug}`)).status === 200);
+  await guest.post(`/admin/shops/${id}/delete`, { confirm: "yes" });
+  check("a visitor cannot delete a shop", (await guest.get(`/shop/${slug}`)).status === 200);
+  await admin.post(`/admin/shops/${id}/delete`);
+  check("nothing is deleted without confirming", (await guest.get(`/shop/${slug}`)).status === 200);
+  r = await admin.post(`/admin/shops/${id}/delete`, { confirm: "yes" });
+  check("a shop with an unsent order is not deleted", r.text.includes("has not been deleted: 1 paid order has not been sent or collected") && (await guest.get(`/shop/${slug}`)).status === 200);
+
+  const so = (await maker.get("/seller/orders")).text.match(/\/seller\/orders\/(\d+)/)?.[1];
+  await maker.post(`/seller/orders/${so}/dispatch`, { tracking: "" });
+  await shopper.post(`/basket/add`, { listing_id: item, quantity: "1" });
+  r = await admin.post(`/admin/shops/${id}/delete`, { confirm: "yes" });
+  check("admin deletes the shop", r.text.includes(`${name} has been deleted.`) && !r.text.includes(`data-name="${name}"`));
+  check("shop page and items are gone", (await guest.get(`/shop/${slug}`)).status === 404 && (await admin.get(`/shop/~deleted-${id}`)).status === 404 && (await guest.get(`/item/${item}`)).status === 404 && !(await guest.get(`/search?q=${stamp}+pony`)).text.includes(`Fell pony card ${stamp}`));
+  check("baskets and favourites no longer hold it", (await shopper.get("/basket")).text.includes("Your basket is empty") && !(await shopper.get("/account/favourites")).text.includes(name));
+  await sleep(500);
+  check("photos are deleted", (await fetch(`${BASE}/img/${photo}`)).status === 404);
+  await admin.post(`/admin/shops/${id}`, { status: "approved" });
+  check("a deleted shop cannot be approved back or deleted twice", !(await admin.get("/admin")).text.includes(name) && (await admin.post(`/admin/shops/${id}/delete`, { confirm: "yes" })).status === 404);
+  check("other shops are untouched", (await admin.get("/admin")).text.includes(shopName));
+
+  r = await shopper.get(`/account/orders/${order}`);
+  check("buyer keeps their order, marked as closed", r.status === 200 && r.text.includes(`Fell pony card ${stamp}`) && r.text.includes("(shop closed)") && !r.text.includes("/shop/~"));
+  r = await shopper.post(`/messages/${conv}`, { body: "Is anyone there now?" });
+  check("messages can be read but not sent", r.text.includes("When will it be sent?") && r.text.includes("This shop has closed") && !r.text.includes("Is anyone there now?"));
+  r = await shopper.post(`/account/orders/${so}/problem`, { reason: "damaged", wanted: "refund", body: "The card arrived with a torn corner." });
+  const problem = r.path.match(/\/account\/cases\/(\d+)/)?.[1];
+  check("a problem with a closed shop goes to the admin", !!problem && (await admin.get("/admin/cases")).text.includes(`/admin/cases/${problem}`) && (await admin.get(`/admin/cases/${problem}`)).text.includes("with Cumbria Handmade"));
+
+  r = await maker.get("/seller");
+  check("the maker keeps their account but has no shop", !r.path.startsWith("/login") && !r.path.startsWith("/seller") && (await maker.get("/you")).text.includes("Open a shop"));
+  r = await maker.post("/sell/apply", { ...apply, name: `${name} again` });
+  check("the maker can apply again", r.path === "/sell/status" && r.text.includes("being reviewed") && (await admin.get("/admin")).text.includes(`${name} again`));
+  r = await admin.post(`/admin/shops/${id}/delete`, { confirm: "yes" });
+  check("an unfinished problem also stops deletion", r.text.includes("1 return, dispute or refund is not finished"));
+}
+
 r = await guest.post("/webhooks/stripe");
 check("webhook is closed when Stripe is not configured", r.status === 503);
 

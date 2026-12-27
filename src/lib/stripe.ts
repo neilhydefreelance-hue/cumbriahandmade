@@ -15,7 +15,7 @@ export class StripeError extends Error {}
 
 export async function stripe<T = any>(
   env: Env,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   params?: Record<string, unknown>,
   idempotencyKey?: string

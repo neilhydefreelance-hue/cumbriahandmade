@@ -4,6 +4,7 @@ import type { Ctx, Env, Vars } from "../lib/util";
 import { fmtDate, gbp, int, orderNo, setFlash, str, toPence } from "../lib/util";
 import { requireAdmin, requireShop, requireUser } from "../lib/auth";
 import { sendMail } from "../lib/mail";
+import { isDeletedSlug } from "../lib/shops";
 import { Field } from "../views/layout";
 import { accountShell } from "./account";
 import { sellerShell } from "./seller";
@@ -120,7 +121,7 @@ async function addEntry(c: Ctx, caseId: number, role: Role, event: string, body:
 async function loadShopOrderForBuyer(c: Ctx, soId: number) {
   if (!Number.isFinite(soId)) return null;
   return c.env.DB.prepare(
-    `SELECT so.id, so.status, so.total_pence, so.shop_id, so.order_id, o.created_at, s.name AS shop_name, s.user_id AS seller_user_id,
+    `SELECT so.id, so.status, so.total_pence, so.shop_id, so.order_id, o.created_at, s.name AS shop_name, s.slug AS shop_slug, s.user_id AS seller_user_id,
        (SELECT GROUP_CONCAT(oi.title, ', ') FROM order_items oi WHERE oi.shop_order_id = so.id) AS titles,
        (SELECT id FROM cases k WHERE k.shop_order_id = so.id AND k.status != 'closed') AS active_case,
        (julianday('now') - julianday(o.created_at)) AS age_days
@@ -154,10 +155,12 @@ const NewCaseForm = ({ so, error, v }: { so: any; error?: string; v?: Record<str
           {Object.entries(WANTED).map(([key, label]) => <option value={key} selected={v?.wanted === key}>{label}</option>)}
         </select>
       </label>
-      <Field label="Tell the maker what happened" name="body" rows={5} required maxlength={2000} value={v?.body} hint="Include anything that helps, such as what is damaged or when you expected it." />
-      <button class="btn">Send to {so.shop_name}</button>
+      <Field label={isDeletedSlug(so.shop_slug) ? "Tell us what happened" : "Tell the maker what happened"} name="body" rows={5} required maxlength={2000} value={v?.body} hint="Include anything that helps, such as what is damaged or when you expected it." />
+      <button class="btn">Send to {isDeletedSlug(so.shop_slug) ? "Cumbria Handmade" : so.shop_name}</button>
     </form>
-    <p class="muted">The maker is asked to reply first. If you cannot agree, you can ask {`Cumbria Handmade`} to step in after {ESCALATE_AFTER_DAYS} days, or straight away if they decline.</p>
+    {isDeletedSlug(so.shop_slug)
+      ? <p class="muted">This shop has closed, so your report comes straight to us.</p>
+      : <p class="muted">The maker is asked to reply first. If you cannot agree, you can ask {`Cumbria Handmade`} to step in after {ESCALATE_AFTER_DAYS} days, or straight away if they decline.</p>}
   </>
 );
 
@@ -196,6 +199,13 @@ app.post("/account/orders/:soId/problem", async (c) => {
     return c.redirect(existing ? `/account/cases/${existing.id}` : `/account/orders/${so.order_id}`);
   }
   await c.env.DB.prepare("INSERT INTO case_messages (case_id, author_id, author_role, event, body) VALUES (?, ?, 'buyer', 'opened', ?)").bind(caseId, c.get("user")!.id, v.body).run();
+  if (isDeletedSlug(so.shop_slug)) {
+    // Nobody is left to answer for a closed shop, so we deal with it ourselves.
+    await c.env.DB.prepare("UPDATE cases SET status = 'escalated', waiting_on = 'admin' WHERE id = ?").bind(caseId).run();
+    notify(c, "admin", { id: caseId, shop_order_id: so.id }, "A problem has been reported with a closed shop", `A buyer has reported a problem on order ${orderNo(so.id)} (${so.titles}) from ${so.shop_name}, which has closed. Reason: ${reason.label}.`);
+    setFlash(c, "ok", "Sent to us. We will email you when we reply.");
+    return c.redirect(`/account/cases/${caseId}`);
+  }
   notify(c, "seller", { id: caseId, seller_user_id: so.seller_user_id, shop_order_id: so.id }, reason.kind === "return" ? "A buyer has asked to return an item" : "A buyer has reported a problem",
     `A buyer has ${reason.kind === "return" ? "asked to return an item" : "reported a problem"} on order ${orderNo(so.id)} (${so.titles}). Reason: ${reason.label}. Please reply within ${ESCALATE_AFTER_DAYS} days.`);
   setFlash(c, "ok", `Sent to ${so.shop_name}. We will email you when they reply.`);

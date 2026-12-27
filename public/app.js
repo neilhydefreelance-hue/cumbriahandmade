@@ -15,3 +15,19 @@ document.addEventListener("click", (e) => {
     history.back();
   }
 });
+
+// "Are you sure?" pop-up before an admin deletes a shop. Cancel, Escape or tapping outside closes it.
+document.addEventListener("click", (e) => {
+  if (!(e.target instanceof Element)) return;
+  const opener = e.target.closest("[data-delete-shop]");
+  if (opener) {
+    const dialog = document.getElementById("delete-shop");
+    const n = Number(opener.dataset.listings);
+    dialog.querySelector("form").action = `/admin/shops/${opener.dataset.deleteShop}/delete`;
+    dialog.querySelector("[data-shop-name]").textContent = opener.dataset.name;
+    dialog.querySelector("[data-shop-listings]").textContent = n ? ` and its ${n} listing${n === 1 ? "" : "s"}` : "";
+    dialog.showModal();
+  } else if (e.target.closest("[data-close-dialog]") || e.target.matches("dialog.confirm")) {
+    e.target.closest("dialog").close();
+  }
+});
