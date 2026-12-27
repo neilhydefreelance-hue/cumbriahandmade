@@ -116,6 +116,7 @@ export function page(c: Ctx, title: string, body: Child, opts: { status?: number
               <b>Sell</b>
               <a href="/sell">Open a shop</a>
               <a href="/help/selling">Seller guide &amp; fees</a>
+              <a href="/help/how-to">How to videos</a>
             </div>
             <div>
               <b>About</b>

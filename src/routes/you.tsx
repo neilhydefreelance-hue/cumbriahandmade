@@ -35,6 +35,7 @@ app.get("/you", async (c) => {
   const help: Item[] = [
     ["/help/buying", "Delivery & returns"],
     ["/help/selling", "Seller guide & fees"],
+    ["/help/how-to", "How to videos"],
     ["/help/about", "About us & contact"],
     ["/help/terms", "Terms"],
     ["/help/privacy", "Privacy"],

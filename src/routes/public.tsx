@@ -630,6 +630,8 @@ const HELP: Record<string, { title: string; body: any }> = {
         <p>Your first 3 months are free. After that a shop is {gbp(int(c.env.SHOP_FEE_PENCE))} a month, with unlimited listings. We take no commission and charge no fee per listing. Card-processing fees charged by the payment provider are deducted from each sale.</p>
         <h2>Getting paid</h2>
         <p>Payments from buyers are paid out to your bank account by our payment provider, Stripe, which will ask you to verify your identity when you set up payouts.</p>
+        <h2>See how it works</h2>
+        <p>Our <a href="/help/how-to">how to videos</a> show you how to sign up, list a product, personalise your shop and list your events.</p>
         <p><a class="btn" href="/sell">Apply to open a shop</a></p>
       </>
     ),

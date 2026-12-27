@@ -34,6 +34,7 @@ app.get("/sell", (c) => {
         <a class="btn" href={c.get("user") ? "/sell/apply" : "/register?next=/sell/apply"}>Apply to open a shop</a>
         {!c.get("user") && <a class="btn ghost" href="/login?next=/sell/apply">I already have an account</a>}
       </div>
+      <p>New to this? <a href="/help/how-to">Watch our short how to videos</a>.</p>
     </div>
   );
 });
@@ -129,6 +130,7 @@ export async function sellerShell(c: Ctx, title: string, active: string, body: C
           <a href={href} class={href === active ? "on" : ""}>{label}</a>
         ))}
         <a href={`/shop/${shop.slug}`}>View shop page</a>
+        <a href="/help/how-to">How to videos</a>
       </nav>
       <div class="dash-main">{body}</div>
     </div>

@@ -539,6 +539,14 @@ r = await seller.post("/seller/listings", (() => { const fd = form(); fd.delete(
 check("and add more one at a time", r.text.includes("Listing created") && /selected=""[^>]*>On sale|value="active" selected/.test(r.text));
 check("the old plan change is gone", (await seller.post("/seller/membership/change", { plan: "maker" })).status === 404);
 
+// How to videos
+r = await guest.get("/help/how-to");
+const howTo = [...r.text.matchAll(/(?:src|poster)="(\/how-to\/[^"]+)"/g)].map((m) => m[1]);
+check("how to page has four videos in two sizes", howTo.length === 16 && new Set(howTo).size === 16);
+const howToHeads = await Promise.all(howTo.map((u) => fetch(BASE + u, { headers: { range: "bytes=100-199" } }).then(async (x) => [u, x.status, x.headers.get("content-type"), x.headers.get("content-range"), (await x.arrayBuffer()).byteLength])));
+check("how to videos are sent in pieces, so phones can play them", howToHeads.every(([u, s, t, cr, n]) => u.endsWith(".jpg") ? s < 300 && t === "image/jpeg" : s === 206 && t === "video/mp4" && /^bytes 100-199\/\d+$/.test(cr) && n === 100), JSON.stringify(howToHeads.slice(0, 2)));
+check("how to videos are linked from the footer, You and the seller menu", [await guest.get("/"), await guest.get("/you"), await seller.get("/seller")].every((x) => x.text.includes('href="/help/how-to"')));
+
 // Makers' own events
 const dayFrom = (n) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
 const fair = (over = {}) => ({ name: "Fellside Fair " + stamp, venue: "Village Hall, Caldbeck", starts_on: dayFrom(20), ends_on: "", times: "10am to 4pm", url: "https://example.org/fair", note: "Stall 12 " + stamp, ...over });

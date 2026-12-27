@@ -19,6 +19,7 @@ import cases from "./routes/cases";
 import events from "./routes/events";
 import oauth from "./routes/oauth";
 import you from "./routes/you";
+import howto from "./routes/howto";
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -59,6 +60,7 @@ app.route("/", oauth);
 app.use(csrf());
 app.use(loadContext);
 
+app.route("/", howto); // before the other help pages
 app.route("/", publicRoutes);
 app.route("/", you);
 app.route("/", auth);

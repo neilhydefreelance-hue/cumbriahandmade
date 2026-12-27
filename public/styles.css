@@ -351,6 +351,20 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
 .social-signin .or::before, .social-signin .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .social-btn { text-align: center; }
 
+/* ---------- How to videos ---------- */
+.howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; align-items: start; margin: 18px 0; }
+.howto .panel { margin: 0; scroll-margin-top: 70px; }
+.howto h2 { margin-top: 0; }
+.howto video { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; background: var(--green-dark); }
+.howto .howto-phone { display: none; }
+.howto details { margin-top: 12px; }
+.howto ol { margin: 10px 0 0; padding-left: 22px; }
+.howto li { margin-bottom: 6px; }
+@media (max-width: 800px) {
+  .howto .howto-computer { display: none; }
+  .howto .howto-phone { display: block; aspect-ratio: 9 / 16; max-width: 320px; margin: 0 auto; }
+}
+
 /* ---------- Membership ---------- */
 .plan { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin: 18px 0; max-width: 420px; display: grid; gap: 8px; }
 .plan p { margin: 0; }
