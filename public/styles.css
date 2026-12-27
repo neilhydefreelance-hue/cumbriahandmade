@@ -427,7 +427,7 @@ input[type="color"] { padding: 3px; height: 44px; width: 100%; cursor: pointer; 
   .app-back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
   .app-back span { color: var(--muted); font-size: .92rem; min-width: 0; }
 
-  .wrap { padding: 0 14px; }
+  .wrap { padding-left: 14px; padding-right: 14px; }
   main.wrap { padding-top: 14px; padding-bottom: 28px; }
   h1 { font-size: 1.55rem; }
   h2 { font-size: 1.2rem; margin: 1.4rem 0 .7rem; }

@@ -23,9 +23,6 @@ android {
             hostName       : siteHost,
             defaultUrl     : "https://" + siteHost + "/?source=app",
             launcherName   : "Cumbria Handmade",
-            themeColor     : "#4B2E6E",
-            navColor       : "#F7F5F2",
-            backgroundColor: "#F7F5F2",
         ]
     }
 
